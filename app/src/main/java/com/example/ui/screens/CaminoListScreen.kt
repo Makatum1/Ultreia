@@ -634,7 +634,7 @@ fun CaminoItemCard(
                 }
 
                 Text(
-                    text = "Progreso: ${progressPercent}%",
+                    text = "${progressPercent}%",
                     style = MaterialTheme.typography.bodySmall,
                     fontWeight = FontWeight.SemiBold,
                     color = PilgrimYellow,
