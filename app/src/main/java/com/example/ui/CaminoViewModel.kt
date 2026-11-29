@@ -322,13 +322,18 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         return Pair(completed, stageList.size)
     }
 
-    val totalGlobalStats: StateFlow<CaminoStats> = repository.allStages
-        .map { stageList -> repository.calculateStats(stageList) }
-        .stateIn(
-            viewModelScope,
-            SharingStarted.WhileSubscribed(5000),
-            CaminoStats(0, 0, 0.0, 0.0, 0, 0, 0)
-        )
+    val totalGlobalStats: StateFlow<CaminoStats> = combine(
+        caminos,
+        repository.allStages,
+        _isTravelProfile
+    ) { routeList, stageList, isTravel ->
+        val allowedCaminoIds = routeList.filter { it.isTravelGuide == isTravel }.map { it.id }.toSet()
+        repository.calculateStats(stageList.filter { it.caminoId in allowedCaminoIds })
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(5000),
+        CaminoStats(0, 0, 0.0, 0.0, 0, 0, 0)
+    )
 
     val totalCaminosCount: StateFlow<Int> = caminos
         .map { list -> list.count { !it.isTravelGuide } }
@@ -338,13 +343,18 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         .map { list -> list.count { it.isTravelGuide } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val totalAllRoutesCount: StateFlow<Int> = caminos
-        .map { it.size }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    val totalAllRoutesCount: StateFlow<Int> = combine(caminos, _isTravelProfile) { list, isTravel ->
+        list.count { it.isTravelGuide == isTravel }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    val totalAllStagesCount: StateFlow<Int> = repository.allStages
-        .map { list -> list.count { it.distanceKm > 0.0 } }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+    val totalAllStagesCount: StateFlow<Int> = combine(
+        caminos,
+        repository.allStages,
+        _isTravelProfile
+    ) { routeList, stageList, isTravel ->
+        val allowedCaminoIds = routeList.filter { it.isTravelGuide == isTravel }.map { it.id }.toSet()
+        stageList.count { it.caminoId in allowedCaminoIds && it.distanceKm > 0.0 }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val allStages: StateFlow<List<StageEntity>> = repository.allStages
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())

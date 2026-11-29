@@ -36,6 +36,7 @@ import com.example.R
 import com.example.data.model.CaminoEntity
 import com.example.ui.CaminoViewModel
 import com.example.ui.theme.*
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -61,10 +62,11 @@ fun CaminoListScreen(
         }
     }
 
+    val stagesByCamino = remember(allStages) { allStages.groupBy { it.caminoId } }
+
     // Filter list according to the active profile (Caminos vs Viajes):
     // Solo aparece primero si está "En curso" en la fecha actual; si no, orden cronológico
-    val filteredCaminos = remember(caminos, allStages, isTravelProfile) {
-        val stagesByCamino = allStages.groupBy { it.caminoId }
+    val filteredCaminos = remember(caminos, stagesByCamino, isTravelProfile) {
         val today = java.time.LocalDate.now()
         val fmt = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")
 
@@ -398,8 +400,15 @@ fun CaminoListScreen(
                 }
             } else {
                 items(filteredCaminos, key = { it.id }) { camino ->
+                    val cStages = stagesByCamino[camino.id].orEmpty()
+                    val progressPercent = if (cStages.isEmpty()) {
+                        0
+                    } else {
+                        ((cStages.count { it.isCompleted }.toDouble() / cStages.size) * 100.0).roundToInt()
+                    }
                     CaminoItemCard(
                         camino = camino,
+                        progressPercent = progressPercent,
                         viewModel = viewModel,
                         onClick = { onSelectCamino(camino.id) },
                         onDelete = { caminoToDelete = camino }
@@ -468,6 +477,7 @@ fun CaminoListScreen(
 @Composable
 fun CaminoItemCard(
     camino: CaminoEntity,
+    progressPercent: Int = 0,
     viewModel: CaminoViewModel? = null,
     onClick: () -> Unit,
     onDelete: () -> Unit
@@ -618,9 +628,18 @@ fun CaminoItemCard(
                         text = if (camino.startDate.isNotBlank()) "Inicio: ${camino.startDate}" else "Sin fecha",
                         style = MaterialTheme.typography.bodySmall,
                         fontWeight = FontWeight.Medium,
-                        color = Color.White.copy(alpha = 0.9f)
+                        color = Color.White.copy(alpha = 0.9f),
+                        maxLines = 1
                     )
                 }
+
+                Text(
+                    text = "Progreso: ${progressPercent}%",
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = PilgrimYellow,
+                    maxLines = 1
+                )
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

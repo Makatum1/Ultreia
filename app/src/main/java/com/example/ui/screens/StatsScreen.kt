@@ -109,11 +109,26 @@ fun StatsScreen(
         }
     }
 
-    // --- SEPARACIÓN DE ESTADOS: DATOS TOTALES GLOBALES (Basados en etapas completadas > 0 km de todos los caminos) ---
-    val countableGlobalStages = remember(allStages) { allStages.filter { it.distanceKm > 0.0 } }
+    // --- SEPARACIÓN DE ESTADOS: DATOS TOTALES GLOBALES (Filtrados estrictamente por el perfil activo) ---
+    val profileCaminos = remember(allCaminos, isTravelProfile) {
+        allCaminos.filter { it.isTravelGuide == isTravelProfile }
+    }
+    val profileCaminoIds = remember(profileCaminos) {
+        profileCaminos.map { it.id }.toSet()
+    }
+    val profileGlobalStages = remember(allStages, profileCaminoIds) {
+        allStages.filter { it.caminoId in profileCaminoIds }
+    }
+    val profileStageIds = remember(profileGlobalStages) {
+        profileGlobalStages.map { it.id }.toSet()
+    }
+    val profileAccommodations = remember(allAccommodations, profileStageIds) {
+        allAccommodations.filter { it.stageId in profileStageIds }
+    }
+    val countableGlobalStages = remember(profileGlobalStages) { profileGlobalStages.filter { it.distanceKm > 0.0 } }
     val completedGlobalStagesList = remember(countableGlobalStages) { countableGlobalStages.filter { it.isCompleted } }
-    val totalGlobalCaminosRealizados = remember(allCaminos, countableGlobalStages) {
-        allCaminos.count { c ->
+    val totalGlobalCaminosRealizados = remember(profileCaminos, countableGlobalStages) {
+        profileCaminos.count { c ->
             val cStages = countableGlobalStages.filter { it.caminoId == c.id }
             cStages.isNotEmpty() && cStages.all { it.isCompleted }
         }
@@ -148,8 +163,8 @@ fun StatsScreen(
     val avgKmPerGlobalCompletedStage = remember(completedGlobalKm, completedGlobalStagesCount) {
         if (completedGlobalStagesCount > 0) completedGlobalKm / completedGlobalStagesCount else 0.0
     }
-    val totalGlobalExpenseEur = remember(allAccommodations) {
-        allAccommodations.sumOf { acc ->
+    val totalGlobalExpenseEur = remember(profileAccommodations) {
+        profileAccommodations.sumOf { acc ->
             val options = viewModel.parseRoomOptions(acc.roomOptionsJson)
             if (options.isNotEmpty()) options.sumOf { it.priceEur } else 0.0
         }
