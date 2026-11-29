@@ -160,7 +160,8 @@ object PdfExporter {
         isTravelProfile: Boolean = false,
         completedRoutesCount: Int = 0,
         totalRoutesCount: Int = 0,
-        totalExpenseEur: Double? = null
+        totalExpenseEur: Double? = null,
+        completedRoutesDetails: List<Pair<String, Int>> = emptyList()
     ): File? = withContext(Dispatchers.IO) {
         val pdfDocument = PdfDocument()
         try {
@@ -185,7 +186,8 @@ object PdfExporter {
                 isTravelProfile = isTravelProfile,
                 completedRoutesCount = completedRoutesCount,
                 totalRoutesCount = totalRoutesCount,
-                totalExpenseEur = totalExpenseEur
+                totalExpenseEur = totalExpenseEur,
+                completedRoutesDetails = completedRoutesDetails
             )
             pdfDocument.finishPage(page)
 
@@ -1245,7 +1247,8 @@ object PdfExporter {
         isTravelProfile: Boolean = false,
         completedRoutesCount: Int = 0,
         totalRoutesCount: Int = 0,
-        totalExpenseEur: Double? = null
+        totalExpenseEur: Double? = null,
+        completedRoutesDetails: List<Pair<String, Int>> = emptyList()
     ) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val isTravel = if (isTotal) isTravelProfile else (camino?.isTravelGuide == true)
@@ -1320,8 +1323,8 @@ object PdfExporter {
         val totalSpentStats = totalExpenseEur ?: stages.sumOf { it.spentAmount }
 
         if (isTotal) {
-            // Card 1 (Arriba Izquierda): Kilómetros
-            drawMetricBox(
+            // Card 1 (Arriba Izquierda): Kilómetros (centrado, ajustado hasta 99999.9 km)
+            drawCenteredMetricBox(
                 canvas = canvas,
                 x = MARGIN,
                 y = startY,
@@ -1335,8 +1338,8 @@ object PdfExporter {
                 borderColor = COLOR_EMERALD_BORDER
             )
 
-            // Card 2 (Arriba Derecha): Desniveles (Positivo y Negativo)
-            drawMetricBox(
+            // Card 2 (Arriba Derecha): Desniveles (Positivo y Negativo, centrado, ajustado hasta 999999)
+            drawCenteredMetricBox(
                 canvas = canvas,
                 x = MARGIN + cardWidth + cardSpacing,
                 y = startY,
@@ -1352,29 +1355,30 @@ object PdfExporter {
 
             startY += cardHeight + 12f
 
-            // Card 3 (Abajo Izquierda): Caminos / Viajes Completados + Etapas / Días completados
-            val stagesSubLabel = if (isTravel) tr("pdf_days_completed", languageMode) else tr("pdf_stages_completed", languageMode)
-            drawMetricBox(
+            val row2Height = maxOf(cardHeight, 30f + maxOf(1, completedRoutesDetails.size) * 14f + 8f)
+
+            // Card 3 (Abajo Izquierda): Listado completo de Caminos / Viajes Completados con nº de etapas en negrita
+            drawCompletedRoutesBox(
                 canvas = canvas,
                 x = MARGIN,
                 y = startY,
                 w = cardWidth,
-                h = cardHeight,
+                h = row2Height,
                 label = if (isTravel) "Viajes Completados" else "Caminos Completados",
-                value = "$completedRoutesCount / $totalRoutesCount",
-                sub = "$stagesSubLabel: ${stats.completedStages} / ${stats.totalStages}",
+                routes = completedRoutesDetails,
+                isTravel = isTravel,
                 accentColor = COLOR_BLUE,
                 bgColor = COLOR_BLUE_BG,
                 borderColor = COLOR_BLUE_BORDER
             )
 
-            // Card 4 (Abajo Derecha): Gastado Total
-            drawMetricBox(
+            // Card 4 (Abajo Derecha): Gastado Total (centrado)
+            drawCenteredMetricBox(
                 canvas = canvas,
                 x = MARGIN + cardWidth + cardSpacing,
                 y = startY,
                 w = cardWidth,
-                h = cardHeight,
+                h = row2Height,
                 label = "GASTADO",
                 value = String.format(java.util.Locale.US, "%.2f €", totalSpentStats),
                 sub = "",
@@ -1382,6 +1386,8 @@ object PdfExporter {
                 bgColor = COLOR_WARM_BG,
                 borderColor = COLOR_WARM_BORDER
             )
+
+            startY += (row2Height - cardHeight)
         } else {
             // Card 1: Etapas (Azul)
             drawMetricBox(
@@ -1584,6 +1590,152 @@ object PdfExporter {
             paint.textSize = 7.5f
             paint.typeface = pdfTypeface(false)
             canvas.drawText(sub, x + 10f, y + 46f, paint)
+        }
+    }
+
+    private fun drawCenteredMetricBox(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        label: String,
+        value: String,
+        sub: String = "",
+        accentColor: Int,
+        bgColor: Int = COLOR_CARD_BG,
+        borderColor: Int = COLOR_CARD_BORDER
+    ) {
+        drawCardBox(canvas, x, y, w, h, bgColor, borderColor, accentColor, accentWidth = 4f, cornerRadius = 8f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.textAlign = Paint.Align.CENTER
+        val centerX = x + w / 2f
+        val maxTextW = w - 20f
+
+        // Calcular tamaño óptimo del valor principal para ocupar el máximo sin desbordar
+        var valSize = 22f
+        paint.typeface = pdfTypeface(true)
+        paint.textSize = valSize
+        while (valSize > 10f && paint.measureText(value) > maxTextW) {
+            valSize -= 0.5f
+            paint.textSize = valSize
+        }
+
+        // Calcular tamaño óptimo del subtítulo
+        var subSize = 8.5f
+        if (sub.isNotBlank()) {
+            paint.typeface = pdfTypeface(false)
+            paint.textSize = subSize
+            while (subSize > 6.5f && paint.measureText(sub) > maxTextW) {
+                subSize -= 0.5f
+                paint.textSize = subSize
+            }
+        }
+
+        val blockHeight = if (sub.isNotBlank()) 12f + valSize + 12f + subSize else 12f + valSize + 6f
+        val topOffset = ((h - blockHeight) / 2f).coerceAtLeast(10f)
+
+        // Etiqueta centrada
+        paint.color = COLOR_MUTED
+        paint.textSize = 8.5f
+        paint.typeface = pdfTypeface(true)
+        canvas.drawText(label.uppercase(), centerX, y + topOffset + 8f, paint)
+
+        // Valor principal centrado
+        paint.color = COLOR_SLATE
+        paint.textSize = valSize
+        paint.typeface = pdfTypeface(true)
+        val valueY = y + topOffset + 14f + valSize * 0.9f
+        canvas.drawText(value, centerX, valueY, paint)
+
+        // Subtítulo centrado
+        if (sub.isNotBlank()) {
+            paint.color = COLOR_MUTED
+            paint.textSize = subSize
+            paint.typeface = pdfTypeface(false)
+            canvas.drawText(sub, centerX, valueY + 13f, paint)
+        }
+    }
+
+    private fun drawCompletedRoutesBox(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        label: String,
+        routes: List<Pair<String, Int>>,
+        isTravel: Boolean,
+        accentColor: Int,
+        bgColor: Int = COLOR_CARD_BG,
+        borderColor: Int = COLOR_CARD_BORDER
+    ) {
+        drawCardBox(canvas, x, y, w, h, bgColor, borderColor, accentColor, accentWidth = 4f, cornerRadius = 8f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val centerX = x + w / 2f
+        val maxTextW = w - 18f
+
+        // Título centrado
+        paint.textAlign = Paint.Align.CENTER
+        paint.color = COLOR_MUTED
+        paint.textSize = 8.5f
+        paint.typeface = pdfTypeface(true)
+        canvas.drawText(label.uppercase(), centerX, y + 17f, paint)
+
+        if (routes.isEmpty()) {
+            paint.color = COLOR_SLATE
+            paint.textSize = 9.5f
+            paint.typeface = pdfTypeface(false)
+            canvas.drawText("Ninguno completado todavía", centerX, y + h / 2f + 4f, paint)
+            return
+        }
+
+        paint.textAlign = Paint.Align.LEFT
+        var lineY = y + 32f
+        for ((routeTitle, stageCount) in routes) {
+            val unit = if (isTravel) {
+                if (stageCount == 1) "día" else "días"
+            } else {
+                if (stageCount == 1) "etapa" else "etapas"
+            }
+            val countPart = "  ($stageCount $unit)"
+
+            var lineSize = 9.5f
+            paint.textSize = lineSize
+            paint.typeface = pdfTypeface(true)
+            val countW = paint.measureText(countPart)
+            paint.typeface = pdfTypeface(false)
+            var nameText = routeTitle
+            var nameW = paint.measureText(nameText)
+
+            while (lineSize > 7.5f && (nameW + countW) > maxTextW) {
+                lineSize -= 0.5f
+                paint.textSize = lineSize
+                paint.typeface = pdfTypeface(true)
+                val cw = paint.measureText(countPart)
+                paint.typeface = pdfTypeface(false)
+                nameW = paint.measureText(nameText)
+                if ((nameW + cw) <= maxTextW) break
+            }
+
+            paint.typeface = pdfTypeface(true)
+            val finalCountW = paint.measureText(countPart)
+            paint.typeface = pdfTypeface(false)
+            while (nameText.length > 3 && (paint.measureText(nameText) + finalCountW) > maxTextW) {
+                nameText = nameText.dropLast(2) + "…"
+            }
+            val finalNameW = paint.measureText(nameText)
+            val totalLineW = finalNameW + finalCountW
+            val startX = x + (w - totalLineW) / 2f
+
+            paint.color = COLOR_SLATE
+            paint.typeface = pdfTypeface(false)
+            canvas.drawText(nameText, startX, lineY, paint)
+
+            paint.typeface = pdfTypeface(true)
+            canvas.drawText(countPart, startX + finalNameW, lineY, paint)
+
+            lineY += 14f
         }
     }
 

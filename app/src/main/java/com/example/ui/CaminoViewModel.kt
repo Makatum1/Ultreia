@@ -1551,15 +1551,20 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                 val allStagesList = repository.getAllStagesOnce()
                 var completedRoutesCount = 0
                 var totalRoutesCount = 0
+                var completedRoutesDetails = emptyList<Pair<String, Int>>()
                 val stageList = if (isTotal) {
                     val profileCaminos = repository.getAllCaminosOnce().filter { it.isTravelGuide == isTravel }
                     val profileCaminoIds = profileCaminos.map { it.id }.toSet()
                     val filteredStages = allStagesList.filter { it.caminoId in profileCaminoIds }
                     totalRoutesCount = profileCaminos.size
-                    completedRoutesCount = profileCaminos.count { c ->
+                    val completedList = profileCaminos.mapNotNull { c ->
                         val cStages = filteredStages.filter { it.caminoId == c.id && it.distanceKm > 0.0 }
-                        cStages.isNotEmpty() && cStages.all { it.isCompleted }
+                        if (cStages.isNotEmpty() && cStages.all { it.isCompleted }) {
+                            c.title to cStages.size
+                        } else null
                     }
+                    completedRoutesCount = completedList.size
+                    completedRoutesDetails = completedList
                     filteredStages
                 } else {
                     val cid = targetCamino?.id
@@ -1583,7 +1588,8 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                     isTravelProfile = isTravel,
                     completedRoutesCount = completedRoutesCount,
                     totalRoutesCount = totalRoutesCount,
-                    totalExpenseEur = totalExpenseEur
+                    totalExpenseEur = totalExpenseEur,
+                    completedRoutesDetails = completedRoutesDetails
                 )
                 if (file != null) {
                     _userMessage.value = "Estadística de viaje exportada con éxito"
