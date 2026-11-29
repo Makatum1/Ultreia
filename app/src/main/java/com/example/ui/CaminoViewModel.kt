@@ -1549,16 +1549,29 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                 val isTravel = _isTravelProfile.value
                 val targetCamino = if (isTotal) null else selectedCamino.value
                 val allStagesList = repository.getAllStagesOnce()
+                var completedRoutesCount = 0
+                var totalRoutesCount = 0
                 val stageList = if (isTotal) {
-                    val profileCaminoIds = repository.getAllCaminosOnce()
-                        .filter { it.isTravelGuide == isTravel }
-                        .map { it.id }
-                        .toSet()
-                    allStagesList.filter { it.caminoId in profileCaminoIds }
+                    val profileCaminos = repository.getAllCaminosOnce().filter { it.isTravelGuide == isTravel }
+                    val profileCaminoIds = profileCaminos.map { it.id }.toSet()
+                    val filteredStages = allStagesList.filter { it.caminoId in profileCaminoIds }
+                    totalRoutesCount = profileCaminos.size
+                    completedRoutesCount = profileCaminos.count { c ->
+                        val cStages = filteredStages.filter { it.caminoId == c.id && it.distanceKm > 0.0 }
+                        cStages.isNotEmpty() && cStages.all { it.isCompleted }
+                    }
+                    filteredStages
                 } else {
                     val cid = targetCamino?.id
                     if (cid != null) allStagesList.filter { it.caminoId == cid } else stages.value
                 }
+                val stageIds = stageList.map { it.id }.toSet()
+                val totalExpenseEur = repository.getAllAccommodationsOnce()
+                    .filter { it.stageId in stageIds }
+                    .sumOf { acc ->
+                        val options = parseRoomOptions(acc.roomOptionsJson)
+                        if (options.isNotEmpty()) options.sumOf { it.priceEur } else 0.0
+                    } + stageList.sumOf { it.spentAmount }
                 val targetStats = repository.calculateStats(stageList)
                 val file = PdfExporter.generateAndShareStatsPdf(
                     context = context,
@@ -1567,7 +1580,10 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                     stats = targetStats,
                     stages = stageList,
                     languageMode = _languageMode.value,
-                    isTravelProfile = isTravel
+                    isTravelProfile = isTravel,
+                    completedRoutesCount = completedRoutesCount,
+                    totalRoutesCount = totalRoutesCount,
+                    totalExpenseEur = totalExpenseEur
                 )
                 if (file != null) {
                     _userMessage.value = "Estadística de viaje exportada con éxito"

@@ -157,7 +157,10 @@ object PdfExporter {
         stats: com.example.data.repository.CaminoStats,
         stages: List<StageEntity> = emptyList(),
         languageMode: LanguageMode = LanguageMode.ES,
-        isTravelProfile: Boolean = false
+        isTravelProfile: Boolean = false,
+        completedRoutesCount: Int = 0,
+        totalRoutesCount: Int = 0,
+        totalExpenseEur: Double? = null
     ): File? = withContext(Dispatchers.IO) {
         val pdfDocument = PdfDocument()
         try {
@@ -171,7 +174,19 @@ object PdfExporter {
             } else {
                 camino?.title ?: (if (isTravel) tr("new_trip", languageMode) else tr("new_camino", languageMode))
             }
-            drawStatsPage(context, canvas, isTotal, camino, stats, stages, languageMode, isTravelProfile)
+            drawStatsPage(
+                context = context,
+                canvas = canvas,
+                isTotal = isTotal,
+                camino = camino,
+                stats = stats,
+                stages = stages,
+                languageMode = languageMode,
+                isTravelProfile = isTravelProfile,
+                completedRoutesCount = completedRoutesCount,
+                totalRoutesCount = totalRoutesCount,
+                totalExpenseEur = totalExpenseEur
+            )
             pdfDocument.finishPage(page)
 
             val outputDir = File(context.cacheDir, "shared_docs")
@@ -1227,7 +1242,10 @@ object PdfExporter {
         stats: com.example.data.repository.CaminoStats,
         stages: List<StageEntity>,
         languageMode: LanguageMode = LanguageMode.ES,
-        isTravelProfile: Boolean = false
+        isTravelProfile: Boolean = false,
+        completedRoutesCount: Int = 0,
+        totalRoutesCount: Int = 0,
+        totalExpenseEur: Double? = null
     ) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         val isTravel = if (isTotal) isTravelProfile else (camino?.isTravelGuide == true)
@@ -1296,68 +1314,137 @@ object PdfExporter {
         val cardWidth = (PAGE_WIDTH - (MARGIN * 2) - cardSpacing) / 2f
         val cardHeight = 78f
 
-        // Card 1: Etapas (Azul)
-        drawMetricBox(
-            canvas = canvas,
-            x = MARGIN,
-            y = startY,
-            w = cardWidth,
-            h = cardHeight,
-            label = if (isTravel) tr("pdf_days_completed", languageMode) else tr("pdf_stages_completed", languageMode),
-            value = "${stats.completedStages} / ${stats.totalStages}",
-            sub = "${stats.totalStages - stats.completedStages} ${tr("pdf_pending_to_finish", languageMode)}",
-            accentColor = COLOR_BLUE,
-            bgColor = COLOR_BLUE_BG,
-            borderColor = COLOR_BLUE_BORDER
-        )
+        val countableLossStages = stages.filter { it.distanceKm > 0.0 }
+        val completedElevationLossM = countableLossStages.filter { it.isCompleted }.sumOf { it.elevationLossM }
+        val totalElevationLossM = countableLossStages.sumOf { it.elevationLossM }
+        val totalSpentStats = totalExpenseEur ?: stages.sumOf { it.spentAmount }
 
-        // Card 2: Distancia (Verde Esmeralda)
-        drawMetricBox(
-            canvas = canvas,
-            x = MARGIN + cardWidth + cardSpacing,
-            y = startY,
-            w = cardWidth,
-            h = cardHeight,
-            label = tr("pdf_dist_covered", languageMode),
-            value = "${String.format(java.util.Locale.US, "%.1f", stats.completedKm)} km",
-            sub = "${tr("balance_total_dist", languageMode)} ${String.format(java.util.Locale.US, "%.1f", stats.totalKm)} km",
-            accentColor = COLOR_EMERALD,
-            bgColor = COLOR_EMERALD_BG,
-            borderColor = COLOR_EMERALD_BORDER
-        )
+        if (isTotal) {
+            // Card 1 (Arriba Izquierda): Kilómetros
+            drawMetricBox(
+                canvas = canvas,
+                x = MARGIN,
+                y = startY,
+                w = cardWidth,
+                h = cardHeight,
+                label = tr("pdf_dist_covered", languageMode),
+                value = "${String.format(java.util.Locale.US, "%.1f", stats.completedKm)} km",
+                sub = "${tr("balance_total_dist", languageMode)} ${String.format(java.util.Locale.US, "%.1f", stats.totalKm)} km",
+                accentColor = COLOR_EMERALD,
+                bgColor = COLOR_EMERALD_BG,
+                borderColor = COLOR_EMERALD_BORDER
+            )
 
-        startY += cardHeight + 12f
+            // Card 2 (Arriba Derecha): Desniveles (Positivo y Negativo)
+            drawMetricBox(
+                canvas = canvas,
+                x = MARGIN + cardWidth + cardSpacing,
+                y = startY,
+                w = cardWidth,
+                h = cardHeight,
+                label = "Desniveles",
+                value = "+${stats.completedElevationGainM} m  /  -${completedElevationLossM} m",
+                sub = "Total: +${stats.totalElevationGainM} m  /  -${totalElevationLossM} m",
+                accentColor = COLOR_AMBER,
+                bgColor = COLOR_AMBER_BG,
+                borderColor = COLOR_AMBER_BORDER
+            )
 
-        // Card 3: Desnivel (Ámbar)
-        drawMetricBox(
-            canvas = canvas,
-            x = MARGIN,
-            y = startY,
-            w = cardWidth,
-            h = cardHeight,
-            label = tr("pdf_gain_overcome", languageMode),
-            value = "+${stats.completedElevationGainM} m",
-            sub = "${tr("balance_gain", languageMode)} +${stats.totalElevationGainM} m",
-            accentColor = COLOR_AMBER,
-            bgColor = COLOR_AMBER_BG,
-            borderColor = COLOR_AMBER_BORDER
-        )
+            startY += cardHeight + 12f
 
-        // Card 4: Gastado Total (Dorado)
-        val totalSpentStats = stages.sumOf { it.spentAmount }
-        drawMetricBox(
-            canvas = canvas,
-            x = MARGIN + cardWidth + cardSpacing,
-            y = startY,
-            w = cardWidth,
-            h = cardHeight,
-            label = "GASTADO",
-            value = String.format(java.util.Locale.US, "%.2f €", totalSpentStats),
-            sub = "",
-            accentColor = COLOR_GOLD_DARK,
-            bgColor = COLOR_WARM_BG,
-            borderColor = COLOR_WARM_BORDER
-        )
+            // Card 3 (Abajo Izquierda): Caminos / Viajes Completados + Etapas / Días completados
+            val stagesSubLabel = if (isTravel) tr("pdf_days_completed", languageMode) else tr("pdf_stages_completed", languageMode)
+            drawMetricBox(
+                canvas = canvas,
+                x = MARGIN,
+                y = startY,
+                w = cardWidth,
+                h = cardHeight,
+                label = if (isTravel) "Viajes Completados" else "Caminos Completados",
+                value = "$completedRoutesCount / $totalRoutesCount",
+                sub = "$stagesSubLabel: ${stats.completedStages} / ${stats.totalStages}",
+                accentColor = COLOR_BLUE,
+                bgColor = COLOR_BLUE_BG,
+                borderColor = COLOR_BLUE_BORDER
+            )
+
+            // Card 4 (Abajo Derecha): Gastado Total
+            drawMetricBox(
+                canvas = canvas,
+                x = MARGIN + cardWidth + cardSpacing,
+                y = startY,
+                w = cardWidth,
+                h = cardHeight,
+                label = "GASTADO",
+                value = String.format(java.util.Locale.US, "%.2f €", totalSpentStats),
+                sub = "",
+                accentColor = COLOR_GOLD_DARK,
+                bgColor = COLOR_WARM_BG,
+                borderColor = COLOR_WARM_BORDER
+            )
+        } else {
+            // Card 1: Etapas (Azul)
+            drawMetricBox(
+                canvas = canvas,
+                x = MARGIN,
+                y = startY,
+                w = cardWidth,
+                h = cardHeight,
+                label = if (isTravel) tr("pdf_days_completed", languageMode) else tr("pdf_stages_completed", languageMode),
+                value = "${stats.completedStages} / ${stats.totalStages}",
+                sub = "${stats.totalStages - stats.completedStages} ${tr("pdf_pending_to_finish", languageMode)}",
+                accentColor = COLOR_BLUE,
+                bgColor = COLOR_BLUE_BG,
+                borderColor = COLOR_BLUE_BORDER
+            )
+
+            // Card 2: Distancia (Verde Esmeralda)
+            drawMetricBox(
+                canvas = canvas,
+                x = MARGIN + cardWidth + cardSpacing,
+                y = startY,
+                w = cardWidth,
+                h = cardHeight,
+                label = tr("pdf_dist_covered", languageMode),
+                value = "${String.format(java.util.Locale.US, "%.1f", stats.completedKm)} km",
+                sub = "${tr("balance_total_dist", languageMode)} ${String.format(java.util.Locale.US, "%.1f", stats.totalKm)} km",
+                accentColor = COLOR_EMERALD,
+                bgColor = COLOR_EMERALD_BG,
+                borderColor = COLOR_EMERALD_BORDER
+            )
+
+            startY += cardHeight + 12f
+
+            // Card 3: Desnivel (Ámbar)
+            drawMetricBox(
+                canvas = canvas,
+                x = MARGIN,
+                y = startY,
+                w = cardWidth,
+                h = cardHeight,
+                label = tr("pdf_gain_overcome", languageMode),
+                value = "+${stats.completedElevationGainM} m",
+                sub = "${tr("balance_gain", languageMode)} +${stats.totalElevationGainM} m",
+                accentColor = COLOR_AMBER,
+                bgColor = COLOR_AMBER_BG,
+                borderColor = COLOR_AMBER_BORDER
+            )
+
+            // Card 4: Gastado Total (Dorado)
+            drawMetricBox(
+                canvas = canvas,
+                x = MARGIN + cardWidth + cardSpacing,
+                y = startY,
+                w = cardWidth,
+                h = cardHeight,
+                label = "GASTADO",
+                value = String.format(java.util.Locale.US, "%.2f €", totalSpentStats),
+                sub = "",
+                accentColor = COLOR_GOLD_DARK,
+                bgColor = COLOR_WARM_BG,
+                borderColor = COLOR_WARM_BORDER
+            )
+        }
 
         // Sección de Desglose
         startY += cardHeight + 22f
