@@ -1323,10 +1323,11 @@ object PdfExporter {
         val totalSpentStats = totalExpenseEur ?: stages.sumOf { it.spentAmount }
 
         if (isTotal) {
-            // Card 1 (Arriba Izquierda): Kilómetros (centrado, ajustado hasta 99999.9 km)
+            // Fila superior centrada: Kilómetros (ajustado hasta 99999.9 km)
+            val topCenterX = (PAGE_WIDTH - cardWidth) / 2f
             drawCenteredMetricBox(
                 canvas = canvas,
-                x = MARGIN,
+                x = topCenterX,
                 y = startY,
                 w = cardWidth,
                 h = cardHeight,
@@ -1338,29 +1339,30 @@ object PdfExporter {
                 borderColor = COLOR_EMERALD_BORDER
             )
 
-            // Card 2 (Arriba Derecha): Desniveles (Positivo y Negativo, centrado, ajustado hasta 999999)
-            drawCenteredMetricBox(
+            startY += cardHeight + 12f
+
+            val row2Height = maxOf(cardHeight, 30f + maxOf(1, completedRoutesDetails.size) * 14f + 8f)
+
+            // Abajo Izquierda: Desniveles (uno encima de otro, centrado, ajustado hasta 999999)
+            drawStackedElevationBox(
                 canvas = canvas,
-                x = MARGIN + cardWidth + cardSpacing,
+                x = MARGIN,
                 y = startY,
                 w = cardWidth,
-                h = cardHeight,
+                h = row2Height,
                 label = "Desniveles",
-                value = "+${stats.completedElevationGainM} m  /  -${completedElevationLossM} m",
-                sub = "Total: +${stats.totalElevationGainM} m  /  -${totalElevationLossM} m",
+                positiveText = "+${stats.completedElevationGainM} m",
+                negativeText = "-${completedElevationLossM} m",
+                sub = "Total: +${stats.totalElevationGainM} m / -${totalElevationLossM} m",
                 accentColor = COLOR_AMBER,
                 bgColor = COLOR_AMBER_BG,
                 borderColor = COLOR_AMBER_BORDER
             )
 
-            startY += cardHeight + 12f
-
-            val row2Height = maxOf(cardHeight, 30f + maxOf(1, completedRoutesDetails.size) * 14f + 8f)
-
-            // Card 3 (Abajo Izquierda): Listado completo de Caminos / Viajes Completados con nº de etapas en negrita
+            // Abajo Derecha: Listado completo de Caminos / Viajes Completados con nº de etapas en negrita
             drawCompletedRoutesBox(
                 canvas = canvas,
-                x = MARGIN,
+                x = MARGIN + cardWidth + cardSpacing,
                 y = startY,
                 w = cardWidth,
                 h = row2Height,
@@ -1370,21 +1372,6 @@ object PdfExporter {
                 accentColor = COLOR_BLUE,
                 bgColor = COLOR_BLUE_BG,
                 borderColor = COLOR_BLUE_BORDER
-            )
-
-            // Card 4 (Abajo Derecha): Gastado Total (centrado)
-            drawCenteredMetricBox(
-                canvas = canvas,
-                x = MARGIN + cardWidth + cardSpacing,
-                y = startY,
-                w = cardWidth,
-                h = row2Height,
-                label = "GASTADO",
-                value = String.format(java.util.Locale.US, "%.2f €", totalSpentStats),
-                sub = "",
-                accentColor = COLOR_GOLD_DARK,
-                bgColor = COLOR_WARM_BG,
-                borderColor = COLOR_WARM_BORDER
             )
 
             startY += (row2Height - cardHeight)
@@ -1456,6 +1443,9 @@ object PdfExporter {
         startY += cardHeight + 22f
         val sectionTitle = if (isTotal) tr("pdf_consolidated_metrics", languageMode) else tr("pdf_detail_stages", languageMode)
         startY = drawSectionBanner(canvas, startY, sectionTitle, COLOR_NAVY, "📈")
+        if (isTotal) {
+            startY += 16f
+        }
 
         paint.textSize = 9.5f
         paint.typeface = pdfTypeface(false)
@@ -1480,6 +1470,8 @@ object PdfExporter {
             canvas.drawText("• Desnivel medio superado por jornada: +$avgElev metros", MARGIN + 8f, startY, paint)
             startY += 18f
             canvas.drawText("• Cumplimiento del plan de viaje: ${stats.completedStages} jornadas efectivas registradas en Ultreia", MARGIN + 8f, startY, paint)
+            startY += 18f
+            canvas.drawText("• Total gastado: ${String.format(java.util.Locale.US, "%.2f", totalSpentStats)} €", MARGIN + 8f, startY, paint)
         }
 
         // Footer
@@ -1654,6 +1646,74 @@ object PdfExporter {
             paint.textSize = subSize
             paint.typeface = pdfTypeface(false)
             canvas.drawText(sub, centerX, valueY + 13f, paint)
+        }
+    }
+
+    private fun drawStackedElevationBox(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        w: Float,
+        h: Float,
+        label: String,
+        positiveText: String,
+        negativeText: String,
+        sub: String = "",
+        accentColor: Int,
+        bgColor: Int = COLOR_CARD_BG,
+        borderColor: Int = COLOR_CARD_BORDER
+    ) {
+        drawCardBox(canvas, x, y, w, h, bgColor, borderColor, accentColor, accentWidth = 4f, cornerRadius = 8f)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.textAlign = Paint.Align.CENTER
+        val centerX = x + w / 2f
+        val maxTextW = w - 20f
+
+        var valSize = 16f
+        paint.typeface = pdfTypeface(true)
+        paint.textSize = valSize
+        while (valSize > 10f && (paint.measureText(positiveText) > maxTextW || paint.measureText(negativeText) > maxTextW)) {
+            valSize -= 0.5f
+            paint.textSize = valSize
+        }
+
+        var subSize = 8f
+        if (sub.isNotBlank()) {
+            paint.typeface = pdfTypeface(false)
+            paint.textSize = subSize
+            while (subSize > 6.5f && paint.measureText(sub) > maxTextW) {
+                subSize -= 0.5f
+                paint.textSize = subSize
+            }
+        }
+
+        val lineGap = 4f
+        val blockHeight = 10f + 6f + valSize + lineGap + valSize + (if (sub.isNotBlank()) 10f + subSize else 0f)
+        val topOffset = ((h - blockHeight) / 2f).coerceAtLeast(8f)
+
+        // Etiqueta centrada
+        paint.color = COLOR_MUTED
+        paint.textSize = 8.5f
+        paint.typeface = pdfTypeface(true)
+        canvas.drawText(label.uppercase(), centerX, y + topOffset + 8f, paint)
+
+        // Positivo centrado
+        paint.color = COLOR_SLATE
+        paint.textSize = valSize
+        paint.typeface = pdfTypeface(true)
+        val posY = y + topOffset + 14f + valSize * 0.85f
+        canvas.drawText(positiveText, centerX, posY, paint)
+
+        // Negativo centrado debajo del positivo
+        val negY = posY + valSize + lineGap
+        canvas.drawText(negativeText, centerX, negY, paint)
+
+        // Subtítulo centrado
+        if (sub.isNotBlank()) {
+            paint.color = COLOR_MUTED
+            paint.textSize = subSize
+            paint.typeface = pdfTypeface(false)
+            canvas.drawText(sub, centerX, negY + 12f, paint)
         }
     }
 
