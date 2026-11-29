@@ -310,7 +310,7 @@ fun StatsScreen(
                     isTravel = isTravel,
                     viewModel = viewModel,
                     totalCaminosRealizados = totalGlobalCaminosRealizados,
-                    totalCaminosCount = allCaminos.size,
+                    totalCaminosCount = profileCaminos.size,
                     totalKm = totalGlobalKm,
                     completedKm = completedGlobalKm,
                     totalElevationGain = totalGlobalElevationGain,
@@ -322,7 +322,7 @@ fun StatsScreen(
                     completedStages = completedGlobalStagesCount,
                     pendingStages = pendingGlobalStagesCount,
                     totalExpenseEur = totalGlobalExpenseEur,
-                    totalAccommodationsCount = allAccommodations.size,
+                    totalAccommodationsCount = profileAccommodations.size,
                     onExportPdf = { viewModel.exportStatsPdf(context, isTotal = true) }
                 )
             }
