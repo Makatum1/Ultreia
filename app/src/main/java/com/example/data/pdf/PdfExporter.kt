@@ -1476,27 +1476,6 @@ object PdfExporter {
             canvas.drawText("• Cumplimiento del plan de viaje: ${stats.completedStages} jornadas efectivas registradas en Ultreia", MARGIN + 8f, startY, paint)
         }
 
-        // Cajetín de Certificación y Sello
-        val stampBox = RectF(PAGE_WIDTH - MARGIN - 160f, PAGE_HEIGHT - 125f, PAGE_WIDTH - MARGIN, PAGE_HEIGHT - 45f)
-        paint.color = COLOR_WARM_BG
-        canvas.drawRoundRect(stampBox, 8f, 8f, paint)
-        paint.color = COLOR_WARM_BORDER
-        paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 1.2f
-        canvas.drawRoundRect(stampBox, 8f, 8f, paint)
-        paint.style = Paint.Style.FILL
-
-        paint.color = COLOR_GOLD_DARK
-        paint.textSize = 8.5f
-        paint.typeface = pdfTypeface(true)
-        canvas.drawText("SELLO Y VALIDACIÓN", PAGE_WIDTH - MARGIN - 146f, PAGE_HEIGHT - 100f, paint)
-        paint.color = COLOR_MUTED
-        paint.textSize = 7.5f
-        paint.typeface = pdfTypeface(false)
-        val certSub = if (isTravel) "CUADERNO DE VIAJE" else "CREDENCIAL DEL PEREGRINO"
-        canvas.drawText(certSub, PAGE_WIDTH - MARGIN - 146f, PAGE_HEIGHT - 86f, paint)
-        canvas.drawText("ULTREIA ET SUSEIA", PAGE_WIDTH - MARGIN - 146f, PAGE_HEIGHT - 74f, paint)
-
         // Footer
         drawEditorialFooter(canvas, 1, isTravel, camino?.title ?: "", languageMode)
         if (isTravel && statsIcon != null) {
