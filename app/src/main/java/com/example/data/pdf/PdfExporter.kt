@@ -1323,7 +1323,7 @@ object PdfExporter {
         val totalSpentStats = totalExpenseEur ?: stages.sumOf { it.spentAmount }
 
         if (isTotal) {
-            // Fila superior centrada: Kilómetros (ajustado hasta 99999.9 km)
+            // Fila superior centrada: Kilómetros (sin subtítulo de distancia total)
             val topCenterX = (PAGE_WIDTH - cardWidth) / 2f
             drawCenteredMetricBox(
                 canvas = canvas,
@@ -1333,7 +1333,7 @@ object PdfExporter {
                 h = cardHeight,
                 label = tr("pdf_dist_covered", languageMode),
                 value = "${String.format(java.util.Locale.US, "%.1f", stats.completedKm)} km",
-                sub = "${tr("balance_total_dist", languageMode)} ${String.format(java.util.Locale.US, "%.1f", stats.totalKm)} km",
+                sub = "",
                 accentColor = COLOR_EMERALD,
                 bgColor = COLOR_EMERALD_BG,
                 borderColor = COLOR_EMERALD_BORDER
@@ -1341,9 +1341,9 @@ object PdfExporter {
 
             startY += cardHeight + 12f
 
-            val row2Height = maxOf(cardHeight, 30f + maxOf(1, completedRoutesDetails.size) * 14f + 8f)
+            val row2Height = maxOf(cardHeight, 40f + maxOf(1, completedRoutesDetails.size) * 15f + 10f)
 
-            // Abajo Izquierda: Desniveles (uno encima de otro, centrado, ajustado hasta 999999)
+            // Abajo Izquierda: Desniveles (uno encima de otro, centrado, sin subtítulo de total)
             drawStackedElevationBox(
                 canvas = canvas,
                 x = MARGIN,
@@ -1353,7 +1353,7 @@ object PdfExporter {
                 label = "Desniveles",
                 positiveText = "+${stats.completedElevationGainM} m",
                 negativeText = "-${completedElevationLossM} m",
-                sub = "Total: +${stats.totalElevationGainM} m / -${totalElevationLossM} m",
+                sub = "",
                 accentColor = COLOR_AMBER,
                 bgColor = COLOR_AMBER_BG,
                 borderColor = COLOR_AMBER_BORDER
@@ -1462,9 +1462,6 @@ object PdfExporter {
         } else {
             val avgKm = if (stats.completedStages > 0) (stats.completedKm / stats.completedStages) else 0.0
             canvas.drawText("• Promedio de distancia por etapa completada: ${String.format(java.util.Locale.US, "%.1f", avgKm)} km", MARGIN + 8f, startY, paint)
-            startY += 18f
-            val remainingKm = (stats.totalKm - stats.completedKm).coerceAtLeast(0.0)
-            canvas.drawText("• Distancia pendiente por recorrer: ${String.format(java.util.Locale.US, "%.1f", remainingKm)} km", MARGIN + 8f, startY, paint)
             startY += 18f
             val avgElev = if (stats.completedStages > 0) stats.completedElevationGainM / stats.completedStages else 0
             canvas.drawText("• Desnivel medio superado por jornada: +$avgElev metros", MARGIN + 8f, startY, paint)
@@ -1624,20 +1621,21 @@ object PdfExporter {
             }
         }
 
-        val blockHeight = if (sub.isNotBlank()) 12f + valSize + 12f + subSize else 12f + valSize + 6f
-        val topOffset = ((h - blockHeight) / 2f).coerceAtLeast(10f)
+        val labelSize = 11.5f
+        val blockHeight = if (sub.isNotBlank()) labelSize + 8f + valSize + 12f + subSize else labelSize + 10f + valSize
+        val topOffset = ((h - blockHeight) / 2f).coerceAtLeast(8f)
 
-        // Etiqueta centrada
+        // Etiqueta centrada (más grande y clara)
         paint.color = COLOR_MUTED
-        paint.textSize = 8.5f
+        paint.textSize = labelSize
         paint.typeface = pdfTypeface(true)
-        canvas.drawText(label.uppercase(), centerX, y + topOffset + 8f, paint)
+        canvas.drawText(label.uppercase(), centerX, y + topOffset + labelSize * 0.85f, paint)
 
         // Valor principal centrado
         paint.color = COLOR_SLATE
         paint.textSize = valSize
         paint.typeface = pdfTypeface(true)
-        val valueY = y + topOffset + 14f + valSize * 0.9f
+        val valueY = y + topOffset + labelSize + 10f + valSize * 0.85f
         canvas.drawText(value, centerX, valueY, paint)
 
         // Subtítulo centrado
@@ -1687,21 +1685,22 @@ object PdfExporter {
             }
         }
 
-        val lineGap = 4f
-        val blockHeight = 10f + 6f + valSize + lineGap + valSize + (if (sub.isNotBlank()) 10f + subSize else 0f)
+        val labelSize = 11.5f
+        val lineGap = 6f
+        val blockHeight = labelSize + 10f + valSize + lineGap + valSize + (if (sub.isNotBlank()) 10f + subSize else 0f)
         val topOffset = ((h - blockHeight) / 2f).coerceAtLeast(8f)
 
-        // Etiqueta centrada
+        // Etiqueta centrada (más grande y clara)
         paint.color = COLOR_MUTED
-        paint.textSize = 8.5f
+        paint.textSize = labelSize
         paint.typeface = pdfTypeface(true)
-        canvas.drawText(label.uppercase(), centerX, y + topOffset + 8f, paint)
+        canvas.drawText(label.uppercase(), centerX, y + topOffset + labelSize * 0.85f, paint)
 
         // Positivo centrado
         paint.color = COLOR_SLATE
         paint.textSize = valSize
         paint.typeface = pdfTypeface(true)
-        val posY = y + topOffset + 14f + valSize * 0.85f
+        val posY = y + topOffset + labelSize + 10f + valSize * 0.85f
         canvas.drawText(positiveText, centerX, posY, paint)
 
         // Negativo centrado debajo del positivo
@@ -1735,23 +1734,23 @@ object PdfExporter {
         val centerX = x + w / 2f
         val maxTextW = w - 18f
 
-        // Título centrado
+        // Título centrado (más grande y claro)
         paint.textAlign = Paint.Align.CENTER
         paint.color = COLOR_MUTED
-        paint.textSize = 8.5f
+        paint.textSize = 11.5f
         paint.typeface = pdfTypeface(true)
-        canvas.drawText(label.uppercase(), centerX, y + 17f, paint)
+        canvas.drawText(label.uppercase(), centerX, y + 20f, paint)
 
         if (routes.isEmpty()) {
             paint.color = COLOR_SLATE
             paint.textSize = 9.5f
             paint.typeface = pdfTypeface(false)
-            canvas.drawText("Ninguno completado todavía", centerX, y + h / 2f + 4f, paint)
+            canvas.drawText("Ninguno completado todavía", centerX, y + h / 2f + 6f, paint)
             return
         }
 
         paint.textAlign = Paint.Align.LEFT
-        var lineY = y + 32f
+        var lineY = y + 38f
         for ((routeTitle, stageCount) in routes) {
             val unit = if (isTravel) {
                 if (stageCount == 1) "día" else "días"
@@ -1795,7 +1794,7 @@ object PdfExporter {
             paint.typeface = pdfTypeface(true)
             canvas.drawText(countPart, startX + finalNameW, lineY, paint)
 
-            lineY += 14f
+            lineY += 15f
         }
     }
 

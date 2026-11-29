@@ -1557,7 +1557,30 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                     val profileCaminoIds = profileCaminos.map { it.id }.toSet()
                     val filteredStages = allStagesList.filter { it.caminoId in profileCaminoIds }
                     totalRoutesCount = profileCaminos.size
-                    val completedList = profileCaminos.mapNotNull { c ->
+                    val dateFmt = java.time.format.DateTimeFormatter.ofPattern("dd/MM/yyyy")
+                    fun parseRouteStart(c: com.example.data.model.CaminoEntity): java.time.LocalDate? {
+                        val s = c.startDate.trim()
+                        if (s.isNotEmpty()) {
+                            try { return java.time.LocalDate.parse(s, dateFmt) } catch (_: Exception) {}
+                            try { return java.time.LocalDate.parse(s) } catch (_: Exception) {}
+                        }
+                        return filteredStages
+                            .filter { it.caminoId == c.id && it.date.isNotBlank() }
+                            .mapNotNull { st ->
+                                val d = st.date.trim()
+                                try { java.time.LocalDate.parse(d, dateFmt) } catch (_: Exception) {
+                                    try { java.time.LocalDate.parse(d) } catch (_: Exception) { null }
+                                }
+                            }
+                            .minOrNull()
+                    }
+                    val sortedProfileCaminos = profileCaminos.sortedWith(
+                        compareBy<com.example.data.model.CaminoEntity>(
+                            { c -> parseRouteStart(c) ?: java.time.LocalDate.MAX },
+                            { c -> c.id }
+                        )
+                    )
+                    val completedList = sortedProfileCaminos.mapNotNull { c ->
                         val cStages = filteredStages.filter { it.caminoId == c.id && it.distanceKm > 0.0 }
                         if (cStages.isNotEmpty() && cStages.all { it.isCompleted }) {
                             c.title to cStages.size
