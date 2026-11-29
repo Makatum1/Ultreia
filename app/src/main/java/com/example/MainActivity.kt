@@ -710,6 +710,7 @@ fun SettingsScreen(
     val context = LocalContext.current
     val currentLang by viewModel.languageMode.collectAsStateWithLifecycle()
     val caminos by viewModel.caminos.collectAsStateWithLifecycle()
+    val isTravelProfile by viewModel.isTravelProfile.collectAsStateWithLifecycle()
 
     var isLanguageExpanded by remember { mutableStateOf(false) }
     var isExportImportExpanded by remember { mutableStateOf(false) }
@@ -1094,16 +1095,14 @@ fun SettingsScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // Option: All caminos / viajes
+                    // Option: All caminos / viajes (dynamic by active profile)
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable {
-                                viewModel.exportZip(
+                                viewModel.exportGlobalBackup(
                                     context = context,
-                                    caminoIds = emptyList(),
-                                    isAll = true,
-                                    title = "Todos_los_Caminos_y_Viajes"
+                                    backupType = if (isTravelProfile) GlobalBackupType.VIAJES_ONLY else GlobalBackupType.CAMINOS_ONLY
                                 )
                                 showExportSelectionDialog = false
                             },
@@ -1119,8 +1118,15 @@ fun SettingsScreen(
                             Icon(Icons.Default.FolderZip, contentDescription = null, tint = CaminoBlueDark)
                             Spacer(Modifier.width(10.dp))
                             Column {
-                                Text("Todos los viajes y caminos", fontWeight = FontWeight.Bold, color = CaminoBlueDark)
-                                Text("Genera un ZIP con todas tus rutas guardadas", style = MaterialTheme.typography.labelSmall)
+                                Text(
+                                    text = if (isTravelProfile) "Todos los Viajes" else "Todos los Caminos",
+                                    fontWeight = FontWeight.Bold,
+                                    color = CaminoBlueDark
+                                )
+                                Text(
+                                    text = if (isTravelProfile) "Genera un ZIP con todos tus viajes guardados" else "Genera un ZIP con todos tus caminos guardados",
+                                    style = MaterialTheme.typography.labelSmall
+                                )
                             }
                         }
                     }

@@ -156,7 +156,8 @@ object PdfExporter {
         camino: CaminoEntity?,
         stats: com.example.data.repository.CaminoStats,
         stages: List<StageEntity> = emptyList(),
-        languageMode: LanguageMode = LanguageMode.ES
+        languageMode: LanguageMode = LanguageMode.ES,
+        isTravelProfile: Boolean = false
     ): File? = withContext(Dispatchers.IO) {
         val pdfDocument = PdfDocument()
         try {
@@ -164,13 +165,13 @@ object PdfExporter {
             val page = pdfDocument.startPage(pageInfo)
             val canvas = page.canvas
 
-            val isTravel = camino?.isTravelGuide == true
+            val isTravel = if (isTotal) isTravelProfile else (camino?.isTravelGuide == true)
             val titleText = if (isTotal) {
                 if (isTravel) tr("pdf_balance_trips", languageMode) else tr("pdf_balance_caminos", languageMode)
             } else {
                 camino?.title ?: (if (isTravel) tr("new_trip", languageMode) else tr("new_camino", languageMode))
             }
-            drawStatsPage(context, canvas, isTotal, camino, stats, stages, languageMode)
+            drawStatsPage(context, canvas, isTotal, camino, stats, stages, languageMode, isTravelProfile)
             pdfDocument.finishPage(page)
 
             val outputDir = File(context.cacheDir, "shared_docs")
@@ -1225,10 +1226,11 @@ object PdfExporter {
         camino: CaminoEntity?,
         stats: com.example.data.repository.CaminoStats,
         stages: List<StageEntity>,
-        languageMode: LanguageMode = LanguageMode.ES
+        languageMode: LanguageMode = LanguageMode.ES,
+        isTravelProfile: Boolean = false
     ) {
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        val isTravel = camino?.isTravelGuide == true
+        val isTravel = if (isTotal) isTravelProfile else (camino?.isTravelGuide == true)
 
         // Cabecera Azul Marino exacto #1C4B64
         val bannerH = 175f

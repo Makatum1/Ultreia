@@ -1546,16 +1546,28 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _isExportingPdf.value = true
             try {
-                val targetCamino = selectedCamino.value
-                val targetStats = if (isTotal) totalGlobalStats.value else caminoStats.value
-                val stageList = if (isTotal) emptyList() else stages.value
+                val isTravel = _isTravelProfile.value
+                val targetCamino = if (isTotal) null else selectedCamino.value
+                val allStagesList = repository.getAllStagesOnce()
+                val stageList = if (isTotal) {
+                    val profileCaminoIds = repository.getAllCaminosOnce()
+                        .filter { it.isTravelGuide == isTravel }
+                        .map { it.id }
+                        .toSet()
+                    allStagesList.filter { it.caminoId in profileCaminoIds }
+                } else {
+                    val cid = targetCamino?.id
+                    if (cid != null) allStagesList.filter { it.caminoId == cid } else stages.value
+                }
+                val targetStats = repository.calculateStats(stageList)
                 val file = PdfExporter.generateAndShareStatsPdf(
                     context = context,
                     isTotal = isTotal,
                     camino = targetCamino,
                     stats = targetStats,
                     stages = stageList,
-                    languageMode = _languageMode.value
+                    languageMode = _languageMode.value,
+                    isTravelProfile = isTravel
                 )
                 if (file != null) {
                     _userMessage.value = "Estadística de viaje exportada con éxito"

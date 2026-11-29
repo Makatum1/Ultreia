@@ -234,11 +234,11 @@ object BackupManager {
             GlobalBackupType.COMPLETE_ALL -> allCaminos
         }
 
-        val dateSuffix = SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())
+        val dateSuffix = SimpleDateFormat("dd-MM-yy", Locale.US).format(Date())
         val fileName = when (backupType) {
-            GlobalBackupType.CAMINOS_ONLY -> "Caminos_Backup_${dateSuffix}.zip"
-            GlobalBackupType.VIAJES_ONLY -> "Viajes_Backup_${dateSuffix}.zip"
-            GlobalBackupType.COMPLETE_ALL -> "Ultreia_Backup_Completo_${dateSuffix}.zip"
+            GlobalBackupType.CAMINOS_ONLY -> "Ultreia - Caminos_${dateSuffix}.zip"
+            GlobalBackupType.VIAJES_ONLY -> "Ultreia - Viajes_${dateSuffix}.zip"
+            GlobalBackupType.COMPLETE_ALL -> "Ultreia - Completo_${dateSuffix}.zip"
         }
 
         val subject = when (backupType) {
