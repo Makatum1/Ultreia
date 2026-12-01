@@ -22,8 +22,11 @@ import java.util.concurrent.TimeUnit
 object GroqGuideService {
 
     private const val GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
-    private const val PRIMARY_MODEL = "openai/gpt-oss-120b"
-    private const val FALLBACK_MODEL = "openai/gpt-oss-20b"
+    private val MODEL_CANDIDATES = listOf(
+        "openai/gpt-oss-120b",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-20b"
+    )
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -144,13 +147,16 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
             })
         }
 
-        val primaryResult = callGroqModel(apiKey, PRIMARY_MODEL, messagesArray)
-        if (primaryResult.isSuccess) return@withContext primaryResult
-
-        val fallbackResult = callGroqModel(apiKey, FALLBACK_MODEL, messagesArray)
-        if (fallbackResult.isSuccess) return@withContext fallbackResult
-
-        primaryResult
+        var lastFailure: Result<String>? = null
+        for (model in MODEL_CANDIDATES) {
+            val attempt = callGroqModel(apiKey, model, messagesArray)
+            if (attempt.isSuccess) return@withContext attempt
+            lastFailure = attempt
+            if (attempt.exceptionOrNull()?.message == "API Key de Groq inválida") {
+                return@withContext attempt
+            }
+        }
+        lastFailure ?: Result.failure(IllegalStateException("No se pudo obtener respuesta de Groq"))
     }
 
     private fun fetchWebSearchContext(origin: String, destination: String): String {
@@ -191,7 +197,9 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
             put("model", model)
             put("messages", messagesArray)
             put("temperature", 0.5)
-            put("reasoning_effort", "low")
+            if (model.startsWith("openai/gpt-oss")) {
+                put("reasoning_effort", "low")
+            }
         }.toString()
 
         val request = Request.Builder()
