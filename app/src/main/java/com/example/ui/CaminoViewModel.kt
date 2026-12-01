@@ -802,8 +802,11 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                 )
                 result.onSuccess { guideText ->
                     if (!unlimited) {
-                        val currentCount = aiPrefs.getInt("ai_usage_count", 0)
-                        aiPrefs.edit().putInt("ai_usage_count", currentCount + 1).apply()
+                        val newCount = aiPrefs.getInt("ai_usage_count", 0) + 1
+                        aiPrefs.edit().putInt("ai_usage_count", newCount).apply()
+                        if (newCount >= limit) {
+                            _userMessage.value = "Has agotado el límite diario de IA ($newCount/$limit). Se reiniciará a las 00:00."
+                        }
                     }
                     onResult(guideText)
                 }.onFailure { err ->

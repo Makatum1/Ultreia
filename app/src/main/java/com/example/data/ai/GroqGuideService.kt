@@ -153,7 +153,7 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
                     }
                     val msg = when (response.code) {
                         401 -> "API Key de Groq inválida"
-                        429 -> "Límite de peticiones de Groq alcanzado, inténtalo más tarde"
+                        429 -> "Se ha agotado el límite de uso del servicio de IA. Inténtalo más tarde."
                         else -> errDetail?.takeIf { it.isNotBlank() } ?: "Error HTTP ${response.code}"
                     }
                     return@withContext Result.failure(IllegalStateException(msg))
