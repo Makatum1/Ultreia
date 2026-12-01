@@ -93,6 +93,22 @@ fun UltreiaApp(viewModel: CaminoViewModel) {
     val isExportingPdf by viewModel.isExportingPdf.collectAsStateWithLifecycle()
     val userMessage by viewModel.userMessage.collectAsStateWithLifecycle()
     val conflictDialogState by viewModel.conflictDialogState.collectAsStateWithLifecycle()
+    val cloudAuthIntentSender by viewModel.cloudAuthIntentSender.collectAsStateWithLifecycle()
+    val showBackupReminderDialog by viewModel.showBackupReminderDialog.collectAsStateWithLifecycle()
+    val daysSinceLastBackup by viewModel.daysSinceLastBackup.collectAsStateWithLifecycle()
+
+    val cloudAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onCloudAuthResolutionResult(context, result.data)
+    }
+
+    LaunchedEffect(cloudAuthIntentSender) {
+        val sender = cloudAuthIntentSender
+        if (sender != null) {
+            cloudAuthLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }
+    }
 
     var showAddStageDialog by remember { mutableStateOf(false) }
     var stageToEdit by remember { mutableStateOf<com.example.data.model.StageEntity?>(null) }
@@ -106,6 +122,12 @@ fun UltreiaApp(viewModel: CaminoViewModel) {
         if (showSplash) {
             delay(4000)
             showSplash = false
+        }
+    }
+
+    LaunchedEffect(showSplash, caminos.size) {
+        if (!showSplash && caminos.isNotEmpty()) {
+            viewModel.checkBackupReminderIfNeeded(true)
         }
     }
 
@@ -640,6 +662,56 @@ fun UltreiaApp(viewModel: CaminoViewModel) {
         )
     }
 
+    if (showBackupReminderDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissBackupReminderForToday() },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Backup, contentDescription = null, tint = CaminoBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Copia de seguridad recomendada", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Llevas $daysSinceLastBackup días sin hacer una copia de seguridad completa de tus Caminos y Viajes. ¿Dónde deseas guardarla ahora?",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Button(
+                        onClick = {
+                            viewModel.dismissBackupReminderForToday()
+                            viewModel.startCloudBackupUpload(context)
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = CaminoBlue),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.CloudUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("En la Nube (Google Drive)", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.dismissBackupReminderForToday()
+                            viewModel.exportGlobalBackup(context, GlobalBackupType.COMPLETE_ALL)
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Copia Local (ZIP completo)", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissBackupReminderForToday() }) {
+                    Text("Más tarde")
+                }
+            }
+        )
+    }
+
     val activeCaminoForAdd = selectedCamino ?: caminos.firstOrNull { it.isTravelGuide == isTravelProfile }
     if (showAddStageDialog && activeCaminoForAdd != null) {
         val isTravel = activeCaminoForAdd.isTravelGuide
@@ -713,7 +785,6 @@ fun SettingsScreen(
     val caminos by viewModel.caminos.collectAsStateWithLifecycle()
     val isTravelProfile by viewModel.isTravelProfile.collectAsStateWithLifecycle()
     val cloudEmail by viewModel.cloudEmail.collectAsStateWithLifecycle()
-    val cloudAuthIntentSender by viewModel.cloudAuthIntentSender.collectAsStateWithLifecycle()
     val cloudBackups by viewModel.cloudBackups.collectAsStateWithLifecycle()
     val showCloudBackupPicker by viewModel.showCloudBackupPicker.collectAsStateWithLifecycle()
 
@@ -722,19 +793,6 @@ fun SettingsScreen(
     var showExportSelectionDialog by remember { mutableStateOf(false) }
     var showGlobalExportDialog by remember { mutableStateOf(false) }
     var showGlobalImportDialog by remember { mutableStateOf(false) }
-
-    val cloudAuthLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        viewModel.onCloudAuthResolutionResult(context, result.data)
-    }
-
-    LaunchedEffect(cloudAuthIntentSender) {
-        val sender = cloudAuthIntentSender
-        if (sender != null) {
-            cloudAuthLauncher.launch(IntentSenderRequest.Builder(sender).build())
-        }
-    }
 
     // File picker launcher for ZIP and JSON import
     val importFileLauncher = rememberLauncherForActivityResult(

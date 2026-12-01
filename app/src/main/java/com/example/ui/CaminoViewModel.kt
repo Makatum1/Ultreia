@@ -498,6 +498,7 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                     repository = repository
                 )
                 if (file != null) {
+                    if (isAll) recordBackupCompleted()
                     _userMessage.value = "ZIP generado y listo para compartir"
                 } else {
                     _userMessage.value = "Error al generar archivo ZIP"
@@ -516,6 +517,7 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
             try {
                 val file = com.example.data.backup.BackupManager.exportGlobalBackupZip(context, backupType, repository)
                 if (file != null) {
+                    recordBackupCompleted()
                     _userMessage.value = "Copia de seguridad exportada correctamente"
                 } else {
                     _userMessage.value = "Error al generar copia de seguridad"
@@ -550,6 +552,50 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _showCloudBackupPicker = MutableStateFlow(false)
     val showCloudBackupPicker: StateFlow<Boolean> = _showCloudBackupPicker.asStateFlow()
+
+    // --- 7-DAY BACKUP REMINDER ---
+    private val backupPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("ultreia_backup_prefs", Context.MODE_PRIVATE)
+    }
+
+    private val _showBackupReminderDialog = MutableStateFlow(false)
+    val showBackupReminderDialog: StateFlow<Boolean> = _showBackupReminderDialog.asStateFlow()
+
+    private val _daysSinceLastBackup = MutableStateFlow(0)
+    val daysSinceLastBackup: StateFlow<Int> = _daysSinceLastBackup.asStateFlow()
+
+    fun recordBackupCompleted() {
+        backupPrefs.edit()
+            .putLong("last_backup_timestamp", System.currentTimeMillis())
+            .remove("last_reminder_day")
+            .apply()
+        _showBackupReminderDialog.value = false
+    }
+
+    fun checkBackupReminderIfNeeded(hasRoutes: Boolean) {
+        if (!hasRoutes) return
+        val now = System.currentTimeMillis()
+        val lastTs = backupPrefs.getLong("last_backup_timestamp", 0L)
+        if (lastTs == 0L) {
+            backupPrefs.edit().putLong("last_backup_timestamp", now).apply()
+            return
+        }
+        val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
+        val elapsedMs = now - lastTs
+        if (elapsedMs >= sevenDaysMs) {
+            val today = LocalDate.now().toString()
+            val lastPromptDay = backupPrefs.getString("last_reminder_day", "")
+            if (lastPromptDay != today) {
+                _daysSinceLastBackup.value = (elapsedMs / (24L * 60L * 60L * 1000L)).toInt().coerceAtLeast(7)
+                _showBackupReminderDialog.value = true
+            }
+        }
+    }
+
+    fun dismissBackupReminderForToday() {
+        backupPrefs.edit().putString("last_reminder_day", LocalDate.now().toString()).apply()
+        _showBackupReminderDialog.value = false
+    }
 
     fun clearCloudAuthIntentSender() {
         _cloudAuthIntentSender.value = null
@@ -650,6 +696,7 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
             }
             val uploadResult = com.example.data.backup.GoogleDriveBackupManager.uploadBackupZip(accessToken, zipFile)
             uploadResult.onSuccess { uploadedName ->
+                recordBackupCompleted()
                 _userMessage.value = "Copia completa subida a Google Drive: $uploadedName"
             }.onFailure { err ->
                 _userMessage.value = err.message ?: "Error al subir la copia a Google Drive"

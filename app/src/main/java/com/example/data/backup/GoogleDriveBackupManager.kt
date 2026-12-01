@@ -42,6 +42,7 @@ object GoogleDriveBackupManager {
     private const val PREFS_NAME = "ultreia_cloud_prefs"
     private const val KEY_USER_EMAIL = "drive_user_email"
     private const val FOLDER_NAME = "Ultreia Backups"
+    private const val MAX_CLOUD_BACKUPS = 5
 
     private val DRIVE_FILE_SCOPE = Scope("https://www.googleapis.com/auth/drive.file")
     private val EMAIL_SCOPE = Scope("https://www.googleapis.com/auth/userinfo.email")
@@ -226,6 +227,7 @@ object GoogleDriveBackupManager {
                         return@withContext Result.failure(IllegalStateException("Error al actualizar en Drive (${resp.code})"))
                     }
                 }
+                pruneOldBackups(accessToken, folderId)
                 return@withContext Result.success(zipFile.name)
             }
 
@@ -251,9 +253,50 @@ object GoogleDriveBackupManager {
                     return@withContext Result.failure(IllegalStateException("Error al subir a Drive (${resp.code})"))
                 }
             }
+            pruneOldBackups(accessToken, folderId)
             Result.success(zipFile.name)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private suspend fun pruneOldBackups(accessToken: String, folderId: String) = withContext(Dispatchers.IO) {
+        try {
+            val query = "'$folderId' in parents and trashed=false"
+            val encodedQ = URLEncoder.encode(query, "UTF-8")
+            val req = Request.Builder()
+                .url("https://www.googleapis.com/drive/v3/files?q=$encodedQ&orderBy=modifiedTime%20desc&fields=files(id,name)")
+                .header("Authorization", "Bearer $accessToken")
+                .get()
+                .build()
+
+            val backupIds = mutableListOf<String>()
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return@withContext
+                val filesArr = JSONObject(resp.body?.string().orEmpty()).optJSONArray("files") ?: return@withContext
+                for (i in 0 until filesArr.length()) {
+                    val obj = filesArr.getJSONObject(i)
+                    val name = obj.optString("name")
+                    if (name.endsWith(".zip", ignoreCase = true) || name.endsWith(".json", ignoreCase = true)) {
+                        backupIds.add(obj.getString("id"))
+                    }
+                }
+            }
+
+            if (backupIds.size > MAX_CLOUD_BACKUPS) {
+                for (oldId in backupIds.drop(MAX_CLOUD_BACKUPS)) {
+                    val delReq = Request.Builder()
+                        .url("https://www.googleapis.com/drive/v3/files/$oldId")
+                        .header("Authorization", "Bearer $accessToken")
+                        .delete()
+                        .build()
+                    try {
+                        httpClient.newCall(delReq).execute().close()
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } catch (_: Exception) {
         }
     }
 
