@@ -1,6 +1,10 @@
 package com.example.data.ai
 
+import android.content.Context
+import android.location.Geocoder
 import com.example.BuildConfig
+import com.example.data.gpx.GpxParser
+import com.example.data.model.GpxPoint
 import com.example.data.model.StageEntity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -38,7 +42,7 @@ Desniveles: +[DESNIVEL_POSITIVO] m / -[DESNIVEL_NEGATIVO] m
 
 INSTRUCCIÓN DE BÚSQUEDA:
 Utiliza la herramienta de búsqueda web y consulta prioritariamente foros de peregrinos y bases de datos especializadas del Camino de Santiago, como Gronze, el foro de Eroski Consumer, el foro internacional del Camino (Ivar Rekve) y la comunidad de Reddit r/CaminoDeSantiago.
-IDENTIFICACIÓN DE LOCALIDADES: Ten en cuenta que los nombres de "[ORIGEN]" y "[DESTINO]" pueden proceder de una ubicación aproximada, abreviada o escrita de forma imprecisa. Entiende siempre que se trata de una etapa del Camino de Santiago y busca primero cuál es la localidad, aldea o municipio exacto del Camino de Santiago al que corresponden ese origen y destino antes de redactar la guía.
+[BLOQUE_UBICACION]
 IMPORTANTE: Si observas que los datos de distancia o desniveles son 0 o faltan, busca la etapa [ORIGEN] - [DESTINO] (o entre las localidades identificadas del Camino de Santiago) en Wikiloc u otras plataformas para obtener los datos reales y utilizarlos como referencia en tu redacción. Busca experiencias reales, consejos actualizados y recomendaciones de otros peregrinos.
 
 REDACTA UN TEXTO ESTRUCTURADO CON LOS SIGUIENTES APARTADOS:
@@ -52,7 +56,46 @@ Cualquier advertencia sobre el terreno, alojamientos, cambios recientes o recome
 FORMATO DE SALIDA:
 Redacta el texto como una guía profesional para un peregrino, en tono cercano y útil, no como un simple listado. El resultado se insertará en un cuadro de texto editable por el usuario."""
 
-    suspend fun generateStageGuide(stage: StageEntity): Result<String> = withContext(Dispatchers.IO) {
+    @Suppress("DEPRECATION")
+    private fun buildGpxLocationBlock(stage: StageEntity, context: Context?): String {
+        val points: List<GpxPoint> = GpxParser.deserializePoints(stage.gpxTrackJson)
+        if (points.isEmpty()) {
+            return "IDENTIFICACIÓN DE LOCALIDADES (sin GPX): Esta etapa no tiene track GPX. Ten en cuenta que los nombres de \"[ORIGEN]\" y \"[DESTINO]\" pueden proceder de una ubicación aproximada, abreviada o escrita de forma imprecisa. Entiende siempre que se trata de una etapa del Camino de Santiago y busca primero cuál es la localidad, aldea o municipio exacto del Camino de Santiago al que corresponden ese origen y destino antes de redactar la guía."
+        }
+
+        val indices = listOf(0.0, 0.25, 0.5, 0.75, 1.0)
+            .map { frac -> ((points.size - 1) * frac).toInt().coerceIn(0, points.lastIndex) }
+            .distinct()
+
+        val geocoder = if (context != null && Geocoder.isPresent()) {
+            try { Geocoder(context, Locale("es", "ES")) } catch (_: Exception) { null }
+        } else null
+
+        val waypointsDesc = indices.mapIndexed { idx, ptIdx ->
+            val pt = points[ptIdx]
+            val tag = when (idx) {
+                0 -> "Salida"
+                indices.lastIndex -> "Llegada"
+                else -> "Paso ${idx}"
+            }
+            val coords = String.format(Locale.US, "%.4f, %.4f", pt.lat, pt.lon)
+            val locality = if (geocoder != null) {
+                try {
+                    val addr = geocoder.getFromLocation(pt.lat, pt.lon, 1)?.firstOrNull()
+                    listOfNotNull(addr?.locality, addr?.subAdminArea, addr?.adminArea)
+                        .distinct()
+                        .joinToString(", ")
+                } catch (_: Exception) {
+                    ""
+                }
+            } else ""
+            if (locality.isNotBlank()) "$tag: $locality ($coords)" else "$tag: ($coords)"
+        }
+
+        return "TRAZADO GPX EXACTO: Esta etapa dispone de un track GPX real con las ubicaciones exactas por donde pasa la ruta (${waypointsDesc.joinToString(" | ")}). Usa estas ubicaciones reales del recorrido para identificar con precisión el tramo, los pueblos intermedios, los puntos de interés y los consejos exactos de esta etapa."
+    }
+
+    suspend fun generateStageGuide(stage: StageEntity, context: Context? = null): Result<String> = withContext(Dispatchers.IO) {
         val apiKey = BuildConfig.GROQ_API_KEY.trim()
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
@@ -63,8 +106,10 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
         val origin = stage.origin.ifBlank { "Origen sin especificar" }
         val destination = stage.destination.ifBlank { "Destino sin especificar" }
         val kmStr = if (stage.distanceKm > 0.0) String.format(Locale.US, "%.1f", stage.distanceKm) else "0"
+        val locationBlock = buildGpxLocationBlock(stage, context)
 
         val systemPrompt = SYSTEM_PROMPT_TEMPLATE
+            .replace("[BLOQUE_UBICACION]", locationBlock)
             .replace("[ORIGEN]", origin)
             .replace("[DESTINO]", destination)
             .replace("[KM]", kmStr)

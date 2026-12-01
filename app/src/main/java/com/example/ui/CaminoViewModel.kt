@@ -796,7 +796,10 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _isGeneratingStageGuide.value = true
             try {
-                val result = com.example.data.ai.GroqGuideService.generateStageGuide(stage)
+                val result = com.example.data.ai.GroqGuideService.generateStageGuide(
+                    stage = stage,
+                    context = getApplication<Application>().applicationContext
+                )
                 result.onSuccess { guideText ->
                     if (!unlimited) {
                         val currentCount = aiPrefs.getInt("ai_usage_count", 0)
