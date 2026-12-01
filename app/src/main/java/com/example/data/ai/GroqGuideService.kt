@@ -38,7 +38,8 @@ Desniveles: +[DESNIVEL_POSITIVO] m / -[DESNIVEL_NEGATIVO] m
 
 INSTRUCCIÓN DE BÚSQUEDA:
 Utiliza la herramienta de búsqueda web y consulta prioritariamente foros de peregrinos y bases de datos especializadas del Camino de Santiago, como Gronze, el foro de Eroski Consumer, el foro internacional del Camino (Ivar Rekve) y la comunidad de Reddit r/CaminoDeSantiago.
-IMPORTANTE: Si observas que los datos de distancia o desniveles son 0 o faltan, busca la etapa [ORIGEN] - [DESTINO] en Wikiloc u otras plataformas para obtener los datos reales y utilizarlos como referencia en tu redacción. Busca experiencias reales, consejos actualizados y recomendaciones de otros peregrinos.
+IDENTIFICACIÓN DE LOCALIDADES: Ten en cuenta que los nombres de "[ORIGEN]" y "[DESTINO]" pueden proceder de una ubicación aproximada, abreviada o escrita de forma imprecisa. Entiende siempre que se trata de una etapa del Camino de Santiago y busca primero cuál es la localidad, aldea o municipio exacto del Camino de Santiago al que corresponden ese origen y destino antes de redactar la guía.
+IMPORTANTE: Si observas que los datos de distancia o desniveles son 0 o faltan, busca la etapa [ORIGEN] - [DESTINO] (o entre las localidades identificadas del Camino de Santiago) en Wikiloc u otras plataformas para obtener los datos reales y utilizarlos como referencia en tu redacción. Busca experiencias reales, consejos actualizados y recomendaciones de otros peregrinos.
 
 REDACTA UN TEXTO ESTRUCTURADO CON LOS SIGUIENTES APARTADOS:
 
