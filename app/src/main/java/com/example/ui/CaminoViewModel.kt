@@ -736,6 +736,27 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    // --- GROQ AI STAGE GUIDE ---
+    private val _isGeneratingStageGuide = MutableStateFlow(false)
+    val isGeneratingStageGuide: StateFlow<Boolean> = _isGeneratingStageGuide.asStateFlow()
+
+    fun generateStageGuideWithAi(stage: StageEntity, onResult: (String) -> Unit) {
+        if (_isGeneratingStageGuide.value) return
+        viewModelScope.launch {
+            _isGeneratingStageGuide.value = true
+            try {
+                val result = com.example.data.ai.GroqGuideService.generateStageGuide(stage)
+                result.onSuccess { guideText ->
+                    onResult(guideText)
+                }.onFailure { err ->
+                    _userMessage.value = "No se pudo generar la guía: ${err.message ?: "Error desconocido"}"
+                }
+            } finally {
+                _isGeneratingStageGuide.value = false
+            }
+        }
+    }
+
     fun exportSingleCaminoJson(context: Context, caminoId: Long) {
         viewModelScope.launch {
             _isExportingPdf.value = true

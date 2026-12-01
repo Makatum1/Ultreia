@@ -827,6 +827,7 @@ fun StageDetailScreen(
         val displayedTips = viewModel.localizeNotes(stage.stageNotes, stage.origin, stage.destination)
         EditTipsDialog(
             currentTips = displayedTips,
+            stage = stage,
             isTravel = isTravel,
             viewModel = viewModel,
             onDismiss = { showEditTipsDialog = false },
@@ -1339,17 +1340,20 @@ fun EditStageDialog(
 @Composable
 fun EditTipsDialog(
     currentTips: String,
+    stage: StageEntity? = null,
     isTravel: Boolean = false,
     viewModel: CaminoViewModel? = null,
     onDismiss: () -> Unit,
     onSave: (String) -> Unit
 ) {
     var tips by remember { mutableStateOf(currentTips) }
+    val isGeneratingAi by viewModel?.isGeneratingStageGuide?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(false) }
     val editTerm = viewModel?.string("edit_btn") ?: "Editar"
     val tipsTitle = if (isTravel) viewModel?.string("trip_tips") ?: "Resumen del Día" else viewModel?.string("stage_tips") ?: "Consejos del Día"
 
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { if (!isGeneratingAi) onDismiss() },
         title = {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(if (isTravel) Icons.AutoMirrored.Filled.Article else Icons.Default.Lightbulb, contentDescription = null, tint = PilgrimYellowDark)
@@ -1369,7 +1373,7 @@ fun EditTipsDialog(
                     onValueChange = { tips = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 140.dp),
+                        .heightIn(min = 140.dp, max = 320.dp),
                     singleLine = false,
                     maxLines = Int.MAX_VALUE,
                     placeholder = {
@@ -1379,12 +1383,51 @@ fun EditTipsDialog(
             }
         },
         confirmButton = {
-            Button(onClick = { onSave(tips) }) {
+            Button(
+                onClick = { onSave(tips) },
+                enabled = !isGeneratingAi
+            ) {
                 Text(viewModel?.string("save") ?: "Guardar")
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text(viewModel?.string("cancel") ?: "Cancelar") }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                if (!isTravel && stage != null && viewModel != null) {
+                    OutlinedButton(
+                        onClick = {
+                            viewModel.generateStageGuideWithAi(stage) { generated ->
+                                tips = generated
+                            }
+                        },
+                        enabled = !isGeneratingAi,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                        modifier = Modifier.testTag("btn_generate_ai_guide")
+                    ) {
+                        if (isGeneratingAi) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Text(
+                            text = "Generar\ncon IA",
+                            fontSize = 11.sp,
+                            lineHeight = 13.sp,
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !isGeneratingAi
+                ) {
+                    Text(viewModel?.string("cancel") ?: "Cancelar")
+                }
+            }
         }
     )
 }

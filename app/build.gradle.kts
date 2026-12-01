@@ -1,5 +1,6 @@
 // import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
+import java.util.Properties
 
 plugins {
   alias(libs.plugins.android.application)
@@ -21,6 +22,16 @@ android {
     versionName = "1.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+
+    val localProps = Properties()
+    val localPropsFile = rootProject.file("local.properties")
+    if (localPropsFile.exists()) {
+      localPropsFile.inputStream().use { localProps.load(it) }
+    }
+    val groqApiKey = (localProps.getProperty("GROQ_API_KEY") ?: System.getenv("GROQ_API_KEY") ?: "")
+      .trim()
+      .replace("\"", "\\\"")
+    buildConfigField("String", "GROQ_API_KEY", "\"$groqApiKey\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
