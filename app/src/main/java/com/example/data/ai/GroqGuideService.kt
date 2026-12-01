@@ -14,18 +14,26 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 
 object GroqGuideService {
 
     private const val GROQ_ENDPOINT = "https://api.groq.com/openai/v1/chat/completions"
-    private const val GROQ_MODEL = "groq/compound"
+    private const val PRIMARY_MODEL = "openai/gpt-oss-120b"
+    private const val FALLBACK_MODEL = "openai/gpt-oss-20b"
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
+        .build()
+
+    private val searchClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
         .build()
 
     private const val SYSTEM_PROMPT_TEMPLATE = """Actúa como un guía experto del Camino de Santiago, con profundo conocimiento de las etapas, la cultura local y las experiencias reales de los peregrinos.
@@ -116,7 +124,14 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
             .replace("[DESNIVEL_POSITIVO]", stage.elevationGainM.toString())
             .replace("[DESNIVEL_NEGATIVO]", stage.elevationLossM.toString())
 
-        val userPrompt = "Genera la guía completa de la etapa de $origin a $destination siguiendo las instrucciones."
+        val webContext = fetchWebSearchContext(origin, destination)
+        val userPrompt = buildString {
+            append("Genera la guía completa de la etapa de $origin a $destination siguiendo las instrucciones.")
+            if (webContext.isNotBlank()) {
+                append("\n\nResultados de búsqueda web en tiempo real para apoyar tu redacción:\n")
+                append(webContext)
+            }
+        }
 
         val messagesArray = JSONArray().apply {
             put(JSONObject().apply {
@@ -129,10 +144,54 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
             })
         }
 
+        val primaryResult = callGroqModel(apiKey, PRIMARY_MODEL, messagesArray)
+        if (primaryResult.isSuccess) return@withContext primaryResult
+
+        val fallbackResult = callGroqModel(apiKey, FALLBACK_MODEL, messagesArray)
+        if (fallbackResult.isSuccess) return@withContext fallbackResult
+
+        primaryResult
+    }
+
+    private fun fetchWebSearchContext(origin: String, destination: String): String {
+        return try {
+            val query = URLEncoder.encode("Camino de Santiago $origin $destination Gronze Wikiloc", "UTF-8")
+            val req = Request.Builder()
+                .url("https://html.duckduckgo.com/html/?q=$query")
+                .header("User-Agent", "Mozilla/5.0 (Android; Mobile)")
+                .get()
+                .build()
+            searchClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) return ""
+                val html = resp.body?.string().orEmpty()
+                val snippetRegex = Regex("class=\"result__snippet\"[^>]*>(.*?)</a>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+                val tagRegex = Regex("<[^>]+>")
+                val snippets = snippetRegex.findAll(html)
+                    .map { match ->
+                        match.groupValues[1]
+                            .replace(tagRegex, " ")
+                            .replace("&amp;", "&")
+                            .replace("&quot;", "\"")
+                            .replace("&#39;", "'")
+                            .replace(Regex("\\s+"), " ")
+                            .trim()
+                    }
+                    .filter { it.length > 20 }
+                    .take(5)
+                    .toList()
+                snippets.joinToString("\n- ", prefix = if (snippets.isNotEmpty()) "- " else "")
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    private fun callGroqModel(apiKey: String, model: String, messagesArray: JSONArray): Result<String> {
         val payload = JSONObject().apply {
-            put("model", GROQ_MODEL)
+            put("model", model)
             put("messages", messagesArray)
             put("temperature", 0.5)
+            put("reasoning_effort", "low")
         }.toString()
 
         val request = Request.Builder()
@@ -142,7 +201,7 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
             .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
 
-        try {
+        return try {
             client.newCall(request).execute().use { response ->
                 val bodyStr = response.body?.string().orEmpty()
                 if (!response.isSuccessful) {
@@ -156,7 +215,7 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
                         429 -> "Se ha agotado el límite de uso del servicio de IA. Inténtalo más tarde."
                         else -> errDetail?.takeIf { it.isNotBlank() } ?: "Error HTTP ${response.code}"
                     }
-                    return@withContext Result.failure(IllegalStateException(msg))
+                    return Result.failure(IllegalStateException(msg))
                 }
 
                 val json = JSONObject(bodyStr)
@@ -167,12 +226,14 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
                     ?.trim()
 
                 if (content.isNullOrBlank()) {
-                    return@withContext Result.failure(IllegalStateException("La IA devolvió una respuesta vacía"))
+                    return Result.failure(IllegalStateException("La IA devolvió una respuesta vacía"))
                 }
                 Result.success(content)
             }
-        } catch (e: Exception) {
+        } catch (e: IOException) {
             Result.failure(IllegalStateException(e.localizedMessage ?: "Error de conexión con Groq"))
+        } catch (e: Exception) {
+            Result.failure(IllegalStateException(e.localizedMessage ?: "Error al consultar Groq"))
         }
     }
 }
