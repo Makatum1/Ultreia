@@ -1349,8 +1349,83 @@ fun EditTipsDialog(
     var tips by remember { mutableStateOf(currentTips) }
     val isGeneratingAi by viewModel?.isGeneratingStageGuide?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(false) }
+    val showAiLimitDialog by viewModel?.showAiLimitDialog?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(false) }
     val editTerm = viewModel?.string("edit_btn") ?: "Editar"
     val tipsTitle = if (isTravel) viewModel?.string("trip_tips") ?: "Resumen del Día" else viewModel?.string("stage_tips") ?: "Consejos del Día"
+
+    if (showAiLimitDialog) {
+        var passwordInput by remember { mutableStateOf("") }
+        var passwordVisible by remember { mutableStateOf(false) }
+        var passwordError by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { viewModel?.dismissAiLimitDialog() },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Lock, contentDescription = null, tint = CaminoBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Límite diario alcanzado", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Has superado el límite diario de usos de la IA. El servicio se reinicia automáticamente a las 00:00. Para desbloquear más usos, contacta con el administrador.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    OutlinedTextField(
+                        value = passwordInput,
+                        onValueChange = {
+                            passwordInput = it
+                            passwordError = false
+                        },
+                        label = { Text("Contraseña de desbloqueo") },
+                        singleLine = true,
+                        isError = passwordError,
+                        visualTransformation = if (passwordVisible) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                                Icon(
+                                    imageVector = if (passwordVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (passwordVisible) "Ocultar" else "Mostrar"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (passwordError) {
+                        Text(
+                            text = "Contraseña incorrecta",
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val ok = viewModel?.unlockAiLimitWithPassword(passwordInput) == true
+                        if (!ok) {
+                            passwordError = true
+                        }
+                    }
+                ) {
+                    Text("Desbloquear")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel?.dismissAiLimitDialog() }) {
+                    Text("Cerrar")
+                }
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = { if (!isGeneratingAi) onDismiss() },

@@ -740,13 +740,68 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
     private val _isGeneratingStageGuide = MutableStateFlow(false)
     val isGeneratingStageGuide: StateFlow<Boolean> = _isGeneratingStageGuide.asStateFlow()
 
+    private val _showAiLimitDialog = MutableStateFlow(false)
+    val showAiLimitDialog: StateFlow<Boolean> = _showAiLimitDialog.asStateFlow()
+
+    private val aiPrefs by lazy {
+        getApplication<Application>().getSharedPreferences("ultreia_ai_prefs", Context.MODE_PRIVATE)
+    }
+
+    private fun syncAiQuotaForToday(): Triple<Int, Int, Boolean> {
+        val today = LocalDate.now().toString()
+        val savedDate = aiPrefs.getString("ai_usage_date", "")
+        if (savedDate != today) {
+            aiPrefs.edit()
+                .putString("ai_usage_date", today)
+                .putInt("ai_usage_count", 0)
+                .putInt("ai_daily_limit", 3)
+                .apply()
+        }
+        val count = aiPrefs.getInt("ai_usage_count", 0)
+        val limit = aiPrefs.getInt("ai_daily_limit", 3)
+        val unlimited = aiPrefs.getBoolean("ai_unlimited_unlocked", false)
+        return Triple(count, limit, unlimited)
+    }
+
+    fun dismissAiLimitDialog() {
+        _showAiLimitDialog.value = false
+    }
+
+    fun unlockAiLimitWithPassword(password: String): Boolean {
+        return when (password.trim()) {
+            "Camino" -> {
+                syncAiQuotaForToday()
+                aiPrefs.edit().putInt("ai_daily_limit", 5).apply()
+                _showAiLimitDialog.value = false
+                _userMessage.value = "Desbloqueado: límite ampliado a 5 usos diarios."
+                true
+            }
+            "Toletolepilgrim" -> {
+                aiPrefs.edit().putBoolean("ai_unlimited_unlocked", true).apply()
+                _showAiLimitDialog.value = false
+                _userMessage.value = "Desbloqueado: usos ilimitados de IA activados."
+                true
+            }
+            else -> false
+        }
+    }
+
     fun generateStageGuideWithAi(stage: StageEntity, onResult: (String) -> Unit) {
         if (_isGeneratingStageGuide.value) return
+        val (count, limit, unlimited) = syncAiQuotaForToday()
+        if (!unlimited && count >= limit) {
+            _showAiLimitDialog.value = true
+            return
+        }
         viewModelScope.launch {
             _isGeneratingStageGuide.value = true
             try {
                 val result = com.example.data.ai.GroqGuideService.generateStageGuide(stage)
                 result.onSuccess { guideText ->
+                    if (!unlimited) {
+                        val currentCount = aiPrefs.getInt("ai_usage_count", 0)
+                        aiPrefs.edit().putInt("ai_usage_count", currentCount + 1).apply()
+                    }
                     onResult(guideText)
                 }.onFailure { err ->
                     _userMessage.value = "No se pudo generar la guía: ${err.message ?: "Error desconocido"}"
