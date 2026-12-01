@@ -129,13 +129,12 @@ object BackupManager {
     }
 
     /**
-     * Generates a ZIP file containing the backup JSON and shares it
+     * Generates a ZIP file containing the backup JSON without opening a share sheet.
      */
-    suspend fun exportToZip(
+    suspend fun createZipFile(
         context: Context,
         caminos: List<CaminoEntity>,
         zipFileName: String,
-        shareSubject: String,
         repository: CaminoRepository
     ): File? = withContext(Dispatchers.IO) {
         try {
@@ -153,15 +152,28 @@ object BackupManager {
                     zos.closeEntry()
                 }
             }
-
-            withContext(Dispatchers.Main) {
-                shareFile(context, zipFile, "application/zip", shareSubject)
-            }
             zipFile
         } catch (e: Exception) {
             e.printStackTrace()
             null
         }
+    }
+
+    /**
+     * Generates a ZIP file containing the backup JSON and shares it
+     */
+    suspend fun exportToZip(
+        context: Context,
+        caminos: List<CaminoEntity>,
+        zipFileName: String,
+        shareSubject: String,
+        repository: CaminoRepository
+    ): File? = withContext(Dispatchers.IO) {
+        val zipFile = createZipFile(context, caminos, zipFileName, repository) ?: return@withContext null
+        withContext(Dispatchers.Main) {
+            shareFile(context, zipFile, "application/zip", shareSubject)
+        }
+        zipFile
     }
 
     /**

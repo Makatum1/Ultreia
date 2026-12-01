@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
@@ -711,11 +712,29 @@ fun SettingsScreen(
     val currentLang by viewModel.languageMode.collectAsStateWithLifecycle()
     val caminos by viewModel.caminos.collectAsStateWithLifecycle()
     val isTravelProfile by viewModel.isTravelProfile.collectAsStateWithLifecycle()
+    val cloudEmail by viewModel.cloudEmail.collectAsStateWithLifecycle()
+    val cloudAuthIntentSender by viewModel.cloudAuthIntentSender.collectAsStateWithLifecycle()
+    val cloudBackups by viewModel.cloudBackups.collectAsStateWithLifecycle()
+    val showCloudBackupPicker by viewModel.showCloudBackupPicker.collectAsStateWithLifecycle()
 
     var isLanguageExpanded by remember { mutableStateOf(false) }
     var isExportImportExpanded by remember { mutableStateOf(false) }
     var showExportSelectionDialog by remember { mutableStateOf(false) }
     var showGlobalExportDialog by remember { mutableStateOf(false) }
+    var showGlobalImportDialog by remember { mutableStateOf(false) }
+
+    val cloudAuthLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        viewModel.onCloudAuthResolutionResult(context, result.data)
+    }
+
+    LaunchedEffect(cloudAuthIntentSender) {
+        val sender = cloudAuthIntentSender
+        if (sender != null) {
+            cloudAuthLauncher.launch(IntentSenderRequest.Builder(sender).build())
+        }
+    }
 
     // File picker launcher for ZIP and JSON import
     val importFileLauncher = rememberLauncherForActivityResult(
@@ -930,9 +949,7 @@ fun SettingsScreen(
 
                             // 3. Extra Button: "Importar Backup Completo"
                             FilledTonalButton(
-                                onClick = {
-                                    importFileLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
-                                },
+                                onClick = { showGlobalImportDialog = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(10.dp)
                             ) {
@@ -947,6 +964,40 @@ fun SettingsScreen(
                                 fontSize = 11.sp,
                                 modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 4.dp)
                             )
+
+                            if (!cloudEmail.isNullOrBlank()) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.CloudDone,
+                                            contentDescription = null,
+                                            tint = CaminoBlue,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "Google Drive: $cloudEmail",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = { viewModel.signOutCloud(context) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                                    ) {
+                                        Text("Cerrar sesión", fontSize = 11.sp)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1061,10 +1112,175 @@ fun SettingsScreen(
                             Text(viewModel.string("backup_all_desc"), style = MaterialTheme.typography.labelSmall)
                         }
                     }
+
+                    // Opción 4: En la Nube (Google Drive)
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showGlobalExportDialog = false
+                                viewModel.startCloudBackupUpload(context)
+                            },
+                        colors = CardDefaults.cardColors(containerColor = CaminoBlue.copy(alpha = 0.14f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.CloudUpload, contentDescription = null, tint = CaminoBlue)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("En la Nube (Google Drive)", fontWeight = FontWeight.Bold, color = CaminoBlue)
+                                Text(
+                                    text = if (!cloudEmail.isNullOrBlank()) {
+                                        "Subir copia completa a $cloudEmail"
+                                    } else {
+                                        "Inicia sesión con Google y sube ambos perfiles con GPX y archivos"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showGlobalExportDialog = false }) {
+                    Text(viewModel.string("cancel"))
+                }
+            }
+        )
+    }
+
+    // Global Import Selection Dialog: Local File vs Google Drive Cloud
+    if (showGlobalImportDialog) {
+        AlertDialog(
+            onDismissRequest = { showGlobalImportDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.FileDownload, contentDescription = null, tint = CaminoBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text(viewModel.string("import_complete_backup"), fontWeight = FontWeight.Bold, color = CaminoBlue)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Elige desde dónde quieres restaurar tu copia de seguridad:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showGlobalImportDialog = false
+                                importFileLauncher.launch(arrayOf("application/zip", "application/json", "*/*"))
+                            },
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.FolderOpen, contentDescription = null, tint = CaminoBlue)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("Desde el dispositivo", fontWeight = FontWeight.Bold, color = CaminoBlue)
+                                Text("Seleccionar archivo ZIP o JSON guardado en el teléfono", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                showGlobalImportDialog = false
+                                viewModel.startCloudBackupImport(context)
+                            },
+                        colors = CardDefaults.cardColors(containerColor = CaminoBlue.copy(alpha = 0.14f)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.CloudDownload, contentDescription = null, tint = CaminoBlue)
+                            Spacer(Modifier.width(10.dp))
+                            Column {
+                                Text("En la Nube (Google Drive)", fontWeight = FontWeight.Bold, color = CaminoBlue)
+                                Text(
+                                    text = if (!cloudEmail.isNullOrBlank()) {
+                                        "Recoger copia automáticamente desde $cloudEmail"
+                                    } else {
+                                        "Inicia sesión con Google y restaura tu copia automáticamente"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showGlobalImportDialog = false }) {
+                    Text(viewModel.string("cancel"))
+                }
+            }
+        )
+    }
+
+    // Cloud Backup Picker Dialog when multiple backups exist in Google Drive
+    if (showCloudBackupPicker) {
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissCloudBackupPicker() },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.CloudDownload, contentDescription = null, tint = CaminoBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Copias en Google Drive", fontWeight = FontWeight.Bold, color = CaminoBlue)
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Selecciona la copia de seguridad que deseas restaurar:",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    for (backup in cloudBackups) {
+                        val sizeMb = String.format(java.util.Locale.US, "%.2f MB", backup.sizeBytes / (1024.0 * 1024.0))
+                        val dateLabel = backup.modifiedTime.take(10)
+                        OutlinedButton(
+                            onClick = { viewModel.selectCloudBackupToImport(context, backup) },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Text(backup.name, fontWeight = FontWeight.Bold, color = CaminoBlue)
+                                Text("Fecha: $dateLabel  •  Tamaño: $sizeMb", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewModel.dismissCloudBackupPicker() }) {
                     Text(viewModel.string("cancel"))
                 }
             }

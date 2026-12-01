@@ -2,6 +2,9 @@ package com.example.ui
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
+import android.content.IntentSender
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.gpx.GpxParser
@@ -527,6 +530,210 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
 
     fun exportAllBackupZip(context: Context) {
         exportGlobalBackup(context, com.example.data.backup.GlobalBackupType.COMPLETE_ALL)
+    }
+
+    // --- GOOGLE DRIVE CLOUD BACKUP ---
+    private enum class PendingCloudAction { UPLOAD, IMPORT }
+    private var pendingCloudAction: PendingCloudAction? = null
+    private var cachedCloudAccessToken: String? = null
+
+    private val _cloudEmail = MutableStateFlow<String?>(
+        com.example.data.backup.GoogleDriveBackupManager.getSavedEmail(application.applicationContext)
+    )
+    val cloudEmail: StateFlow<String?> = _cloudEmail.asStateFlow()
+
+    private val _cloudAuthIntentSender = MutableStateFlow<IntentSender?>(null)
+    val cloudAuthIntentSender: StateFlow<IntentSender?> = _cloudAuthIntentSender.asStateFlow()
+
+    private val _cloudBackups = MutableStateFlow<List<com.example.data.backup.CloudBackupFile>>(emptyList())
+    val cloudBackups: StateFlow<List<com.example.data.backup.CloudBackupFile>> = _cloudBackups.asStateFlow()
+
+    private val _showCloudBackupPicker = MutableStateFlow(false)
+    val showCloudBackupPicker: StateFlow<Boolean> = _showCloudBackupPicker.asStateFlow()
+
+    fun clearCloudAuthIntentSender() {
+        _cloudAuthIntentSender.value = null
+    }
+
+    fun dismissCloudBackupPicker() {
+        _showCloudBackupPicker.value = false
+    }
+
+    fun startCloudBackupUpload(context: Context) {
+        viewModelScope.launch {
+            pendingCloudAction = PendingCloudAction.UPLOAD
+            _isExportingPdf.value = true
+            when (val outcome = com.example.data.backup.GoogleDriveBackupManager.authorize(context)) {
+                is com.example.data.backup.DriveAuthOutcome.NeedsResolution -> {
+                    _isExportingPdf.value = false
+                    _cloudAuthIntentSender.value = outcome.intentSender
+                }
+                is com.example.data.backup.DriveAuthOutcome.Authorized -> {
+                    _cloudEmail.value = outcome.email
+                    cachedCloudAccessToken = outcome.accessToken
+                    performCloudUpload(context, outcome.accessToken)
+                }
+                is com.example.data.backup.DriveAuthOutcome.Error -> {
+                    _isExportingPdf.value = false
+                    _userMessage.value = outcome.message
+                }
+            }
+        }
+    }
+
+    fun startCloudBackupImport(context: Context) {
+        viewModelScope.launch {
+            pendingCloudAction = PendingCloudAction.IMPORT
+            _isExportingPdf.value = true
+            when (val outcome = com.example.data.backup.GoogleDriveBackupManager.authorize(context)) {
+                is com.example.data.backup.DriveAuthOutcome.NeedsResolution -> {
+                    _isExportingPdf.value = false
+                    _cloudAuthIntentSender.value = outcome.intentSender
+                }
+                is com.example.data.backup.DriveAuthOutcome.Authorized -> {
+                    _cloudEmail.value = outcome.email
+                    cachedCloudAccessToken = outcome.accessToken
+                    performCloudListOrImport(context, outcome.accessToken)
+                }
+                is com.example.data.backup.DriveAuthOutcome.Error -> {
+                    _isExportingPdf.value = false
+                    _userMessage.value = outcome.message
+                }
+            }
+        }
+    }
+
+    fun onCloudAuthResolutionResult(context: Context, data: Intent?) {
+        _cloudAuthIntentSender.value = null
+        viewModelScope.launch {
+            _isExportingPdf.value = true
+            when (val outcome = com.example.data.backup.GoogleDriveBackupManager.handleResolutionResult(context, data)) {
+                is com.example.data.backup.DriveAuthOutcome.Authorized -> {
+                    _cloudEmail.value = outcome.email
+                    cachedCloudAccessToken = outcome.accessToken
+                    when (pendingCloudAction) {
+                        PendingCloudAction.UPLOAD -> performCloudUpload(context, outcome.accessToken)
+                        PendingCloudAction.IMPORT -> performCloudListOrImport(context, outcome.accessToken)
+                        null -> _isExportingPdf.value = false
+                    }
+                }
+                is com.example.data.backup.DriveAuthOutcome.NeedsResolution -> {
+                    _isExportingPdf.value = false
+                    _cloudAuthIntentSender.value = outcome.intentSender
+                }
+                is com.example.data.backup.DriveAuthOutcome.Error -> {
+                    _isExportingPdf.value = false
+                    _userMessage.value = outcome.message
+                }
+            }
+        }
+    }
+
+    private suspend fun performCloudUpload(context: Context, accessToken: String) {
+        try {
+            val allCaminos = repository.getAllCaminosOnce()
+            if (allCaminos.isEmpty()) {
+                _userMessage.value = "No hay rutas guardadas para subir a la nube."
+                return
+            }
+            val dateSuffix = SimpleDateFormat("dd-MM-yy", Locale.US).format(java.util.Date())
+            val fileName = "Ultreia - Completo_${dateSuffix}.zip"
+            val zipFile = com.example.data.backup.BackupManager.createZipFile(
+                context = context,
+                caminos = allCaminos,
+                zipFileName = fileName,
+                repository = repository
+            )
+            if (zipFile == null) {
+                _userMessage.value = "Error al generar la copia completa para la nube."
+                return
+            }
+            val uploadResult = com.example.data.backup.GoogleDriveBackupManager.uploadBackupZip(accessToken, zipFile)
+            uploadResult.onSuccess { uploadedName ->
+                _userMessage.value = "Copia completa subida a Google Drive: $uploadedName"
+            }.onFailure { err ->
+                _userMessage.value = err.message ?: "Error al subir la copia a Google Drive"
+            }
+        } finally {
+            _isExportingPdf.value = false
+            pendingCloudAction = null
+        }
+    }
+
+    private suspend fun performCloudListOrImport(context: Context, accessToken: String) {
+        try {
+            val listResult = com.example.data.backup.GoogleDriveBackupManager.listCloudBackups(accessToken)
+            listResult.onSuccess { files ->
+                if (files.isEmpty()) {
+                    _userMessage.value = "No se encontraron copias de seguridad de Ultreia en tu Google Drive."
+                } else if (files.size == 1) {
+                    downloadAndImportCloudFile(context, accessToken, files.first())
+                } else {
+                    _cloudBackups.value = files
+                    _showCloudBackupPicker.value = true
+                }
+            }.onFailure { err ->
+                _userMessage.value = err.message ?: "Error al consultar las copias en Google Drive"
+            }
+        } finally {
+            _isExportingPdf.value = false
+            pendingCloudAction = null
+        }
+    }
+
+    fun selectCloudBackupToImport(context: Context, cloudFile: com.example.data.backup.CloudBackupFile) {
+        _showCloudBackupPicker.value = false
+        viewModelScope.launch {
+            _isExportingPdf.value = true
+            try {
+                val token = cachedCloudAccessToken
+                if (token.isNullOrBlank()) {
+                    when (val outcome = com.example.data.backup.GoogleDriveBackupManager.authorize(context)) {
+                        is com.example.data.backup.DriveAuthOutcome.Authorized -> {
+                            cachedCloudAccessToken = outcome.accessToken
+                            downloadAndImportCloudFile(context, outcome.accessToken, cloudFile)
+                        }
+                        is com.example.data.backup.DriveAuthOutcome.NeedsResolution -> {
+                            _cloudAuthIntentSender.value = outcome.intentSender
+                        }
+                        is com.example.data.backup.DriveAuthOutcome.Error -> {
+                            _userMessage.value = outcome.message
+                        }
+                    }
+                } else {
+                    downloadAndImportCloudFile(context, token, cloudFile)
+                }
+            } finally {
+                _isExportingPdf.value = false
+            }
+        }
+    }
+
+    private suspend fun downloadAndImportCloudFile(
+        context: Context,
+        accessToken: String,
+        cloudFile: com.example.data.backup.CloudBackupFile
+    ) {
+        val destFile = java.io.File(java.io.File(context.cacheDir, "backups"), cloudFile.name)
+        val dlResult = com.example.data.backup.GoogleDriveBackupManager.downloadBackupFile(
+            accessToken = accessToken,
+            fileId = cloudFile.id,
+            destFile = destFile
+        )
+        dlResult.onSuccess { localFile ->
+            importFromUri(context, Uri.fromFile(localFile))
+        }.onFailure { err ->
+            _userMessage.value = err.message ?: "Error al descargar la copia desde Google Drive"
+        }
+    }
+
+    fun signOutCloud(context: Context) {
+        viewModelScope.launch {
+            com.example.data.backup.GoogleDriveBackupManager.signOut(context)
+            cachedCloudAccessToken = null
+            _cloudEmail.value = null
+            _userMessage.value = "Sesión de Google Drive cerrada"
+        }
     }
 
     fun exportSingleCaminoJson(context: Context, caminoId: Long) {
