@@ -62,7 +62,7 @@ CONSEJOS DE ÚLTIMA HORA
 Cualquier advertencia sobre el terreno, alojamientos, cambios recientes o recomendaciones que los peregrinos estén comentando en los foros y que sean relevantes para esta etapa.
 
 FORMATO DE SALIDA:
-Redacta el texto como una guía profesional para un peregrino, en tono cercano y útil, no como un simple listado. El resultado se insertará en un cuadro de texto editable por el usuario."""
+Redacta el texto como una guía profesional para un peregrino, en tono cercano y útil, no como un simple listado. Mantén una extensión normal y equilibrada (aproximadamente entre 200 y 350 palabras en total): ni demasiado extensa ni demasiado corta, incluyendo únicamente la información práctica y necesaria. El resultado se insertará en un cuadro de texto editable por el usuario."""
 
     @Suppress("DEPRECATION")
     private fun buildGpxLocationBlock(stage: StageEntity, context: Context?): String {
