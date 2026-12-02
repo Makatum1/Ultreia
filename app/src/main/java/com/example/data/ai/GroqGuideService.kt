@@ -4,6 +4,7 @@ import android.content.Context
 import android.location.Geocoder
 import com.example.BuildConfig
 import com.example.data.gpx.GpxParser
+import com.example.data.model.AccommodationEntity
 import com.example.data.model.GpxPoint
 import com.example.data.model.StageEntity
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,8 @@ object GroqGuideService {
 
 Genera la información para la siguiente etapa:
 
+Camino: [CAMINO]
+
 Origen: [ORIGEN]
 
 Destino: [DESTINO]
@@ -53,8 +56,10 @@ Desniveles: +[DESNIVEL_POSITIVO] m / -[DESNIVEL_NEGATIVO] m
 
 INSTRUCCIÓN DE BÚSQUEDA:
 Utiliza la herramienta de búsqueda web y consulta prioritariamente foros de peregrinos y bases de datos especializadas del Camino de Santiago, como Gronze, el foro de Eroski Consumer, el foro internacional del Camino (Ivar Rekve) y la comunidad de Reddit r/CaminoDeSantiago.
+Asegúrate de ceñirte estrictamente al trazado y variantes del camino indicado ([CAMINO]), evitando mezclar información de otros Caminos que pasen por las mismas localidades.
 [BLOQUE_UBICACION]
-IMPORTANTE: Si observas que los datos de distancia o desniveles son 0 o faltan, busca la etapa [ORIGEN] - [DESTINO] (o entre las localidades identificadas del Camino de Santiago) en Wikiloc u otras plataformas para obtener los datos reales y utilizarlos como referencia en tu redacción. Busca experiencias reales, consejos actualizados y recomendaciones de otros peregrinos.
+[BLOQUE_ALOJAMIENTOS]
+IMPORTANTE: Si observas que los datos de distancia o desniveles son 0 o faltan, busca la etapa [ORIGEN] - [DESTINO] del [CAMINO] (o entre las localidades identificadas del Camino de Santiago) en Wikiloc u otras plataformas para obtener los datos reales y utilizarlos como referencia en tu redacción. Busca experiencias reales, consejos actualizados y recomendaciones de otros peregrinos.
 
 REDACTA UN TEXTO ESTRUCTURADO CON LOS SIGUIENTES APARTADOS:
 
@@ -62,7 +67,7 @@ PUNTOS DE INTERÉS Y RECOMENDACIONES
 Monumentos, iglesias, pueblos con encanto y lugares que no se deban perder en el recorrido. Incluye recomendaciones basadas en experiencias reales de peregrinos (costumbres locales, sellar la credencial, mejores horas para salir, advertencias sobre el terreno, etc.).
 
 CONSEJOS DE ÚLTIMA HORA
-Cualquier advertencia sobre el terreno, alojamientos, cambios recientes o recomendaciones que los peregrinos estén comentando en los foros y que sean relevantes para esta etapa.
+Cualquier advertencia sobre el terreno, cambios recientes, desvíos, fuentes o recomendaciones que los peregrinos estén comentando en los foros y que sean relevantes para esta etapa.
 
 FORMATO DE SALIDA:
 Redacta el texto como una guía profesional para un peregrino, en tono cercano y útil, no como un simple listado. Mantén una extensión normal y equilibrada (aproximadamente entre 200 y 350 palabras en total): ni demasiado extensa ni demasiado corta, incluyendo únicamente la información práctica y necesaria. El resultado se insertará en un cuadro de texto editable por el usuario."""
@@ -106,7 +111,23 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
         return "TRAZADO GPX EXACTO: Esta etapa dispone de un track GPX real con las ubicaciones exactas por donde pasa la ruta (${waypointsDesc.joinToString(" | ")}). Usa estas ubicaciones reales del recorrido para identificar con precisión el tramo, los pueblos intermedios, los puntos de interés y los consejos exactos de esta etapa."
     }
 
-    suspend fun generateStageGuide(stage: StageEntity, context: Context? = null): Result<String> = withContext(Dispatchers.IO) {
+    private fun buildAccommodationsBlock(accommodations: List<AccommodationEntity>): String {
+        val valid = accommodations.filter { it.name.isNotBlank() }
+        if (valid.isEmpty()) {
+            return "ALOJAMIENTOS: NO incluyas recomendaciones ni listados de albergues, hoteles o alojamientos genéricos. Menciona únicamente algún lugar concreto si es imprescindible por algo relevante para la ruta (como sellar la credencial, punto histórico o servicio esencial)."
+        }
+        val listDesc = valid.joinToString("; ") { acc ->
+            if (acc.address.isNotBlank()) "${acc.name} (${acc.address})" else acc.name
+        }
+        return "ALOJAMIENTOS DE LA ETAPA: El peregrino ha agregado únicamente estos alojamientos: $listDesc. NO recomiendes ni menciones otros albergues, hoteles ni alojamientos alternativos; si mencionas alojamiento, cíñete exclusivamente al agregado por el usuario, salvo referencia puntual a otro lugar solo si es relevante por sellos, credencial o motivo histórico."
+    }
+
+    suspend fun generateStageGuide(
+        stage: StageEntity,
+        caminoTitle: String = "",
+        accommodations: List<AccommodationEntity> = emptyList(),
+        context: Context? = null
+    ): Result<String> = withContext(Dispatchers.IO) {
         val apiKey = BuildConfig.GROQ_API_KEY.trim()
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
@@ -114,22 +135,26 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
             )
         }
 
+        val caminoName = caminoTitle.trim().ifBlank { "Camino de Santiago" }
         val origin = stage.origin.ifBlank { "Origen sin especificar" }
         val destination = stage.destination.ifBlank { "Destino sin especificar" }
         val kmStr = if (stage.distanceKm > 0.0) String.format(Locale.US, "%.1f", stage.distanceKm) else "0"
         val locationBlock = buildGpxLocationBlock(stage, context)
+        val accommodationsBlock = buildAccommodationsBlock(accommodations)
 
         val systemPrompt = SYSTEM_PROMPT_TEMPLATE
             .replace("[BLOQUE_UBICACION]", locationBlock)
+            .replace("[BLOQUE_ALOJAMIENTOS]", accommodationsBlock)
+            .replace("[CAMINO]", caminoName)
             .replace("[ORIGEN]", origin)
             .replace("[DESTINO]", destination)
             .replace("[KM]", kmStr)
             .replace("[DESNIVEL_POSITIVO]", stage.elevationGainM.toString())
             .replace("[DESNIVEL_NEGATIVO]", stage.elevationLossM.toString())
 
-        val webContext = fetchWebSearchContext(origin, destination)
+        val webContext = fetchWebSearchContext(caminoName, origin, destination)
         val userPrompt = buildString {
-            append("Genera la guía completa de la etapa de $origin a $destination siguiendo las instrucciones.")
+            append("Genera la guía completa de la etapa de $origin a $destination del $caminoName siguiendo las instrucciones.")
             if (webContext.isNotBlank()) {
                 append("\n\nResultados de búsqueda web en tiempo real para apoyar tu redacción:\n")
                 append(webContext)
@@ -159,9 +184,9 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
         lastFailure ?: Result.failure(IllegalStateException("No se pudo obtener respuesta de Groq"))
     }
 
-    private fun fetchWebSearchContext(origin: String, destination: String): String {
+    private fun fetchWebSearchContext(caminoName: String, origin: String, destination: String): String {
         return try {
-            val query = URLEncoder.encode("Camino de Santiago $origin $destination Gronze Wikiloc", "UTF-8")
+            val query = URLEncoder.encode("$caminoName $origin $destination Gronze Wikiloc", "UTF-8")
             val req = Request.Builder()
                 .url("https://html.duckduckgo.com/html/?q=$query")
                 .header("User-Agent", "Mozilla/5.0 (Android; Mobile)")

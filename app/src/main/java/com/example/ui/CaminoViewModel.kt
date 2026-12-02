@@ -843,8 +843,12 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             _isGeneratingStageGuide.value = true
             try {
+                val caminoTitle = repository.getCaminoByIdOnce(stage.caminoId)?.title.orEmpty()
+                val stageAccs = repository.getAccommodationsForStageOnce(stage.id)
                 val result = com.example.data.ai.GroqGuideService.generateStageGuide(
                     stage = stage,
+                    caminoTitle = caminoTitle,
+                    accommodations = stageAccs,
                     context = getApplication<Application>().applicationContext
                 )
                 result.onSuccess { guideText ->
