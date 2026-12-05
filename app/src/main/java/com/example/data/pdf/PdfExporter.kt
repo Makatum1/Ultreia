@@ -136,11 +136,21 @@ object PdfExporter {
             }
 
             pdfFile
+        } catch (satEx: PdfSatelliteUnavailableException) {
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    context,
+                    satEx.message ?: "Sin conexión para descargar el mapa satélite.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+            null
         } catch (e: Exception) {
             e.printStackTrace()
             null
         } finally {
             try { pdfDocument.close() } catch (_: Exception) {}
+            PdfSatelliteMapHelper.clearMemoryCache()
             tileMemoryCache.values.forEach { bmp ->
                 if (!bmp.isRecycled) {
                     try { bmp.recycle() } catch (_: Exception) {}
@@ -221,11 +231,21 @@ object PdfExporter {
                 }
             }
             pdfFile
+        } catch (satEx: PdfSatelliteUnavailableException) {
+            withContext(Dispatchers.Main) {
+                android.widget.Toast.makeText(
+                    context,
+                    satEx.message ?: "Sin conexión para descargar el mapa satélite.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+            null
         } catch (e: Exception) {
             e.printStackTrace()
             null
         } finally {
             try { pdfDocument.close() } catch (_: Exception) {}
+            PdfSatelliteMapHelper.clearMemoryCache()
             tileMemoryCache.values.forEach { bmp ->
                 if (!bmp.isRecycled) {
                     try { bmp.recycle() } catch (_: Exception) {}
@@ -2170,12 +2190,7 @@ object PdfExporter {
             }
         }
 
-        // Capa por defecto idéntica a la pestaña Mapas de la app: Google Roadmap (Callejero lyrs=m)
         val urls = listOf(
-            "https://mt1.google.com/vt/lyrs=m&hl=es&x=$x&y=$y&z=$zoom",
-            "https://mt0.google.com/vt/lyrs=m&hl=es&x=$x&y=$y&z=$zoom",
-            "https://mt2.google.com/vt/lyrs=m&hl=es&x=$x&y=$y&z=$zoom",
-            "https://mt3.google.com/vt/lyrs=m&hl=es&x=$x&y=$y&z=$zoom",
             "https://tile.openstreetmap.org/$zoom/$x/$y.png"
         )
 
@@ -2183,9 +2198,9 @@ object PdfExporter {
             try {
                 val url = URL(urlString)
                 val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 1000
-                conn.readTimeout = 1400
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile; rv:100.0) Ultreia/2.0")
+                conn.connectTimeout = 1500
+                conn.readTimeout = 2000
+                conn.setRequestProperty("User-Agent", "Ultreia/2.0 (Android)")
                 if (conn.responseCode == 200) {
                     val input = conn.inputStream
                     val bytes = input.readBytes()
@@ -2222,10 +2237,6 @@ object PdfExporter {
         }
 
         val urls = listOf(
-            "https://mt1.google.com/vt/lyrs=m&hl=es&scale=2&x=$x&y=$y&z=$zoom",
-            "https://mt0.google.com/vt/lyrs=m&hl=es&scale=2&x=$x&y=$y&z=$zoom",
-            "https://mt2.google.com/vt/lyrs=m&hl=es&scale=2&x=$x&y=$y&z=$zoom",
-            "https://mt3.google.com/vt/lyrs=m&hl=es&scale=2&x=$x&y=$y&z=$zoom",
             "https://tile.openstreetmap.org/$zoom/$x/$y.png"
         )
 
@@ -2235,7 +2246,7 @@ object PdfExporter {
                 val conn = url.openConnection() as HttpURLConnection
                 conn.connectTimeout = 1800
                 conn.readTimeout = 2500
-                conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile; rv:100.0) Ultreia/2.0")
+                conn.setRequestProperty("User-Agent", "Ultreia/2.0 (Android)")
                 if (conn.responseCode == 200) {
                     val bytes = conn.inputStream.use { it.readBytes() }
                     val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -2539,7 +2550,7 @@ object PdfExporter {
         }
     }
 
-    private fun drawMapPin(canvas: Canvas, x: Float, y: Float, color: Int, label: String) {
+    private fun drawMapPin(canvas: Canvas, x: Float, y: Float, color: Int, label: String): RectF {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.color = Color.WHITE
         canvas.drawCircle(x, y, 5.5f, p)
@@ -2554,6 +2565,7 @@ object PdfExporter {
         canvas.drawRoundRect(badgeRect, 3f, 3f, p)
         p.color = Color.WHITE
         canvas.drawText(label, x - textW / 2, y - 7.5f, p)
+        return badgeRect
     }
 
     private fun drawTownMarker(canvas: Canvas, x: Float, y: Float, label: String) {
@@ -2697,14 +2709,17 @@ object PdfExporter {
         canvas.drawText("N", cx - 2.5f, cy - 9f, p)
     }
 
-    private fun drawPrintBadge(canvas: Canvas, bounds: RectF) {
+    private fun drawPrintBadge(
+        canvas: Canvas,
+        bounds: RectF,
+        attributionText: String = PdfSatelliteMapHelper.ATTRIBUTION_IGN_PNOA
+    ) {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
-        p.textSize = 6.5f
+        p.textSize = 5.8f
         p.typeface = pdfTypeface(true)
-        val label = "🗺️ Google Roadmap • Cartografía 2D"
-        val textW = p.measureText(label)
+        val textW = p.measureText(attributionText)
         val badge = RectF(bounds.right - textW - 10f, bounds.bottom - 13f, bounds.right - 4f, bounds.bottom - 3f)
-        p.color = Color.argb(220, 255, 255, 255)
+        p.color = Color.argb(225, 255, 255, 255)
         canvas.drawRoundRect(badge, 2f, 2f, p)
         p.style = Paint.Style.STROKE
         p.strokeWidth = 0.5f
@@ -2712,7 +2727,7 @@ object PdfExporter {
         canvas.drawRoundRect(badge, 2f, 2f, p)
         p.style = Paint.Style.FILL
         p.color = COLOR_SLATE
-        canvas.drawText(label, bounds.right - textW - 7f, bounds.bottom - 4.5f, p)
+        canvas.drawText(attributionText, bounds.right - textW - 7f, bounds.bottom - 4.8f, p)
     }
 
     /**
@@ -2755,36 +2770,37 @@ object PdfExporter {
             bbMaxLon = (centerLon + lonSpanNeeded / 2.0).coerceIn(-180.0, 180.0)
         }
 
-        // Zoom de alto detalle cartográfico para callejero de Google
-        val zoom = calculateBestZoom(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, 10, 14, 12)
-        val mapBitmap = getSatelliteOrReliefBitmap(
-            context,
-            bbMinLat,
-            bbMaxLat,
-            bbMinLon,
-            bbMaxLon,
-            zoom,
-            bounds.width().toInt(),
-            bounds.height().toInt()
+        // Vista satélite en alta resolución (IGN PNOA en España / Sentinel-2 fuera de España)
+        val satResult = PdfSatelliteMapHelper.fetchHighResSatelliteBitmap(
+            context = context,
+            minLat = bbMinLat,
+            maxLat = bbMaxLat,
+            minLon = bbMinLon,
+            maxLon = bbMaxLon,
+            targetW = bounds.width().toInt(),
+            targetH = bounds.height().toInt()
         )
+        val mapBitmap = satResult.bitmap
+            ?: throw PdfSatelliteUnavailableException(
+                satResult.errorMessage ?: "No se pudo descargar la vista satélite para el PDF."
+            )
 
-        // Proyección Cenital 2D Ortogonal (1:1 Aspect Ratio)
+        // Proyección Mercator exacta EPSG:3857 coincidente con el BBOX del servicio WMS
         val padding = 16f
         val availW = (bounds.width() - 2 * padding).coerceAtLeast(10f)
         val availH = (bounds.height() - 2 * padding).coerceAtLeast(10f)
 
-        val xMinTile = lonToTileX(bbMinLon, zoom)
-        val xMaxTile = lonToTileX(bbMaxLon, zoom)
-        val yMinMerc = latToMercatorY(bbMaxLat, zoom) // Norte
-        val yMaxMerc = latToMercatorY(bbMinLat, zoom) // Sur
+        val mercMinX = PdfSatelliteMapHelper.lonToMercatorX(bbMinLon)
+        val mercMaxX = PdfSatelliteMapHelper.lonToMercatorX(bbMaxLon)
+        val mercMinY = PdfSatelliteMapHelper.latToMercatorYMeters(bbMinLat)
+        val mercMaxY = PdfSatelliteMapHelper.latToMercatorYMeters(bbMaxLat)
 
-        val spanX = ((xMaxTile - xMinTile) * 256.0).coerceAtLeast(1.0)
-        val spanY = ((yMaxMerc - yMinMerc) * 256.0).coerceAtLeast(1.0)
+        val spanX = (mercMaxX - mercMinX).coerceAtLeast(100.0)
+        val spanY = (mercMaxY - mercMinY).coerceAtLeast(100.0)
 
-        // Escala uniforme para mantener estrictamente la vista cenital 2D sin inclinación 3D ni distorsión
-        val scale = minOf(availW / spanX, availH / spanY).toFloat()
-        val actualW = (spanX * scale).toFloat()
-        val actualH = (spanY * scale).toFloat()
+        val scaleMetersToPx = minOf(availW / spanX, availH / spanY).toFloat()
+        val actualW = (spanX * scaleMetersToPx).toFloat()
+        val actualH = (spanY * scaleMetersToPx).toFloat()
 
         val originX = bounds.left + padding + (availW - actualW) / 2f
         val originY = bounds.top + padding + (availH - actualH) / 2f
@@ -2795,11 +2811,11 @@ object PdfExporter {
         canvas.save()
         canvas.clipPath(clipPath)
 
-        // Fondo del contenedor papel
-        val bgPaint = Paint().apply { color = Color.rgb(248, 249, 250) }
+        // Fondo oscuro de soporte bajo satélite
+        val bgPaint = Paint().apply { color = Color.rgb(15, 23, 42) }
         canvas.drawRect(bounds, bgPaint)
 
-        // Fondo de mapa 2D centrado y con proporción geográfica exacta 1:1
+        // Fondo satélite 2D centrado y con proporción geográfica exacta 1:1
         val mapDestRect = RectF(originX, originY, originX + actualW, originY + actualH)
         val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             isFilterBitmap = true
@@ -2808,19 +2824,14 @@ object PdfExporter {
         canvas.drawBitmap(mapBitmap, null, mapDestRect, bmpPaint)
 
         fun projectX(lon: Double): Float {
-            return originX + ((lonToTileX(lon, zoom) - xMinTile) * 256.0 * scale).toFloat()
+            return originX + ((PdfSatelliteMapHelper.lonToMercatorX(lon) - mercMinX) * scaleMetersToPx).toFloat()
         }
         fun projectY(lat: Double): Float {
-            return originY + ((latToMercatorY(lat, zoom) - yMinMerc) * 256.0 * scale).toFloat()
+            return originY + ((mercMaxY - PdfSatelliteMapHelper.latToMercatorYMeters(lat)) * scaleMetersToPx).toFloat()
         }
 
-        val trackPath = Path()
-        for (i in points.indices) {
-            val p = points[i]
-            val x = projectX(p.lon)
-            val y = projectY(p.lat)
-            if (i == 0) trackPath.moveTo(x, y) else trackPath.lineTo(x, y)
-        }
+        // Track GPX sin unir en recta segmentos separados
+        val trackPath = PdfSatelliteMapHelper.buildSegmentedTrackPath(points, ::projectX, ::projectY)
 
         val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
@@ -2828,29 +2839,17 @@ object PdfExporter {
             strokeJoin = Paint.Join.ROUND
         }
 
-        // 1. Halo blanco fino para contraste nítido sin tapar los nombres del mapa
-        trackPaint.color = Color.argb(220, 255, 255, 255)
-        trackPaint.strokeWidth = 3.2f
+        // 1. Halo blanco de alto contraste sobre satélite
+        trackPaint.color = Color.argb(235, 255, 255, 255)
+        trackPaint.strokeWidth = 3.8f
         canvas.drawPath(trackPath, trackPaint)
 
-        // 2. Línea principal del recorrido (Azul ultramar nítido, grosor fino profesional)
-        trackPaint.color = Color.rgb(29, 78, 216)
-        trackPaint.strokeWidth = 1.8f
+        // 2. Línea principal del recorrido (Azul vivo bien visible sobre satélite)
+        trackPaint.color = Color.rgb(37, 99, 235)
+        trackPaint.strokeWidth = 2.2f
         canvas.drawPath(trackPath, trackPaint)
 
-        // Poblaciones intermedias detectadas a lo largo del recorrido GPX
-        val nearTowns = com.example.ui.screens.TownCoordinates.findTownsNearPoints(points, maxDistKm = 2.5, maxCount = 4)
-        for ((townName, coord) in nearTowns) {
-            val isStart = stage.origin.isNotBlank() && (stage.origin.contains(townName, ignoreCase = true) || townName.contains(stage.origin, ignoreCase = true))
-            val isEnd = stage.destination.isNotBlank() && (stage.destination.contains(townName, ignoreCase = true) || townName.contains(stage.destination, ignoreCase = true))
-            if (isStart || isEnd) continue
-
-            val tx = projectX(coord.second)
-            val ty = projectY(coord.first)
-            if (tx in (bounds.left + 25f)..(bounds.right - 25f) && ty in (bounds.top + 25f)..(bounds.bottom - 25f)) {
-                drawTownMarker(canvas, tx, ty, townName)
-            }
-        }
+        val occupiedRects = mutableListOf<RectF>()
 
         // Cota máxima / Paso de montaña característico si existe altitud registrada
         val maxElePt = points.filter { it.ele > 0 }.maxByOrNull { it.ele }
@@ -2859,22 +2858,38 @@ object PdfExporter {
             val my = projectY(maxElePt.lat)
             if (mx in (bounds.left + 25f)..(bounds.right - 25f) && my in (bounds.top + 25f)..(bounds.bottom - 25f)) {
                 drawMountainPassMarker(canvas, mx, my, "⛰️ ${maxElePt.ele.toInt()} m")
+                occupiedRects.add(RectF(mx - 28f, my - 16f, mx + 28f, my))
             }
         }
 
-        // Marcadores de Inicio y Fin con nombres de las localidades
+        // Marcadores claros de INICIO y FIN
         val pStart = points.first()
-        val startLabel = if (stage.origin.isNotBlank()) "Inicio: ${stage.origin}" else "Inicio"
-        drawMapPin(canvas, projectX(pStart.lon), projectY(pStart.lat), COLOR_EMERALD, startLabel)
+        val startLabel = if (stage.origin.isNotBlank()) "INICIO: ${stage.origin}" else "INICIO"
+        occupiedRects.add(drawMapPin(canvas, projectX(pStart.lon), projectY(pStart.lat), COLOR_EMERALD, startLabel))
 
         val pEnd = points.last()
-        val endLabel = if (stage.destination.isNotBlank()) "Fin: ${stage.destination}" else "Fin"
-        drawMapPin(canvas, projectX(pEnd.lon), projectY(pEnd.lat), COLOR_GOLD_DARK, endLabel)
+        val endLabel = if (stage.destination.isNotBlank()) "FIN: ${stage.destination}" else "FIN"
+        occupiedRects.add(drawMapPin(canvas, projectX(pEnd.lon), projectY(pEnd.lat), COLOR_GOLD_DARK, endLabel))
 
-        // Escala gráfica y rosa de los vientos
-        drawGraphicScaleBar(canvas, bounds, (bbMinLat + bbMaxLat) / 2.0, zoom, scale)
+        // Nombres de 5-8 localidades relevantes sin solaparse y legibles sobre satélite
+        PdfSatelliteMapHelper.drawNonOverlappingSatelliteTownLabels(
+            canvas = canvas,
+            bounds = bounds,
+            points = points,
+            stages = listOf(stage),
+            totalKm = stage.distanceKm,
+            occupiedRects = occupiedRects,
+            projectX = ::projectX,
+            projectY = ::projectY
+        )
+
+        // Escala gráfica (equivalente en píxeles de tile), rosa de los vientos y créditos
+        val zoom = calculateBestZoom(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, 10, 14, 12)
+        val metersPerTilePx = (40075016.686 * Math.cos(Math.toRadians((bbMinLat + bbMaxLat) / 2.0))) / (256.0 * (1 shl zoom))
+        val equivScale = (scaleMetersToPx * metersPerTilePx).toFloat()
+        drawGraphicScaleBar(canvas, bounds, (bbMinLat + bbMaxLat) / 2.0, zoom, equivScale)
         drawCompassRose(canvas, bounds)
-        drawPrintBadge(canvas, bounds)
+        drawPrintBadge(canvas, bounds, satResult.attribution)
 
         canvas.restore()
 
@@ -2935,33 +2950,36 @@ object PdfExporter {
             bbMaxLon = (centerLon + lonSpanNeeded / 2.0).coerceIn(-180.0, 180.0)
         }
 
-        val zoom = calculateBestZoom(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, 7, 13, 14)
-        val mapBitmap = getSatelliteOrReliefBitmap(
-            context,
-            bbMinLat,
-            bbMaxLat,
-            bbMinLon,
-            bbMaxLon,
-            zoom,
-            bounds.width().toInt(),
-            bounds.height().toInt()
+        // Vista satélite en alta resolución (IGN PNOA en España / Sentinel-2 fuera de España)
+        val satResult = PdfSatelliteMapHelper.fetchHighResSatelliteBitmap(
+            context = context,
+            minLat = bbMinLat,
+            maxLat = bbMaxLat,
+            minLon = bbMinLon,
+            maxLon = bbMaxLon,
+            targetW = bounds.width().toInt(),
+            targetH = bounds.height().toInt()
         )
+        val mapBitmap = satResult.bitmap
+            ?: throw PdfSatelliteUnavailableException(
+                satResult.errorMessage ?: "No se pudo descargar la vista satélite para el PDF."
+            )
 
         val padding = 16f
         val availW = (bounds.width() - 2 * padding).coerceAtLeast(10f)
         val availH = (bounds.height() - 2 * padding).coerceAtLeast(10f)
 
-        val xMinTile = lonToTileX(bbMinLon, zoom)
-        val xMaxTile = lonToTileX(bbMaxLon, zoom)
-        val yMinMerc = latToMercatorY(bbMaxLat, zoom)
-        val yMaxMerc = latToMercatorY(bbMinLat, zoom)
+        val mercMinX = PdfSatelliteMapHelper.lonToMercatorX(bbMinLon)
+        val mercMaxX = PdfSatelliteMapHelper.lonToMercatorX(bbMaxLon)
+        val mercMinY = PdfSatelliteMapHelper.latToMercatorYMeters(bbMinLat)
+        val mercMaxY = PdfSatelliteMapHelper.latToMercatorYMeters(bbMaxLat)
 
-        val spanX = ((xMaxTile - xMinTile) * 256.0).coerceAtLeast(1.0)
-        val spanY = ((yMaxMerc - yMinMerc) * 256.0).coerceAtLeast(1.0)
+        val spanX = (mercMaxX - mercMinX).coerceAtLeast(100.0)
+        val spanY = (mercMaxY - mercMinY).coerceAtLeast(100.0)
 
-        val scale = minOf(availW / spanX, availH / spanY).toFloat()
-        val actualW = (spanX * scale).toFloat()
-        val actualH = (spanY * scale).toFloat()
+        val scaleMetersToPx = minOf(availW / spanX, availH / spanY).toFloat()
+        val actualW = (spanX * scaleMetersToPx).toFloat()
+        val actualH = (spanY * scaleMetersToPx).toFloat()
 
         val originX = bounds.left + padding + (availW - actualW) / 2f
         val originY = bounds.top + padding + (availH - actualH) / 2f
@@ -2972,11 +2990,9 @@ object PdfExporter {
         canvas.save()
         canvas.clipPath(clipPath)
 
-        // Fondo del contenedor para impresión
-        val bgPaint = Paint().apply { color = Color.rgb(245, 247, 250) }
+        val bgPaint = Paint().apply { color = Color.rgb(15, 23, 42) }
         canvas.drawRect(bounds, bgPaint)
 
-        // Fondo de mapa 2D centrado y con proporción geográfica exacta 1:1
         val mapDestRect = RectF(originX, originY, originX + actualW, originY + actualH)
         val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             isFilterBitmap = true
@@ -2985,21 +3001,21 @@ object PdfExporter {
         canvas.drawBitmap(mapBitmap, null, mapDestRect, bmpPaint)
 
         fun projectX(lon: Double): Float {
-            return originX + ((lonToTileX(lon, zoom) - xMinTile) * 256.0 * scale).toFloat()
+            return originX + ((PdfSatelliteMapHelper.lonToMercatorX(lon) - mercMinX) * scaleMetersToPx).toFloat()
         }
         fun projectY(lat: Double): Float {
-            return originY + ((latToMercatorY(lat, zoom) - yMinMerc) * 256.0 * scale).toFloat()
+            return originY + ((mercMaxY - PdfSatelliteMapHelper.latToMercatorYMeters(lat)) * scaleMetersToPx).toFloat()
         }
 
         val stageColors = listOf(
-            Color.rgb(29, 78, 216),  // Azul Real
+            Color.rgb(37, 99, 235),  // Azul Real
             Color.rgb(22, 163, 74),  // Verde Esmeralda
-            Color.rgb(217, 119, 6),  // Ámbar Dorado
-            Color.rgb(147, 51, 234), // Púrpura
-            Color.rgb(225, 29, 72),  // Rojo Carmín
-            Color.rgb(13, 148, 136), // Turquesa
-            Color.rgb(234, 88, 12),  // Naranja
-            Color.rgb(79, 70, 229)   // Índigo
+            Color.rgb(245, 158, 11), // Ámbar Dorado
+            Color.rgb(168, 85, 247), // Púrpura
+            Color.rgb(239, 68, 68),  // Rojo Carmín
+            Color.rgb(20, 184, 166), // Turquesa
+            Color.rgb(249, 115, 22), // Naranja
+            Color.rgb(99, 102, 241)  // Índigo
         )
 
         val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -3010,53 +3026,83 @@ object PdfExporter {
 
         stageTracks.forEachIndexed { index, (_, pts) ->
             if (pts.size < 2) return@forEachIndexed
-            val stagePath = Path()
-            for (i in pts.indices) {
-                val p = pts[i]
-                val x = projectX(p.lon)
-                val y = projectY(p.lat)
-                if (i == 0) stagePath.moveTo(x, y) else stagePath.lineTo(x, y)
-            }
+            val stagePath = PdfSatelliteMapHelper.buildSegmentedTrackPath(pts, ::projectX, ::projectY)
 
-            // Halo blanco fino
-            linePaint.color = Color.argb(220, 255, 255, 255)
-            linePaint.strokeWidth = 3.2f
+            // Halo blanco de alto contraste sobre satélite
+            linePaint.color = Color.argb(235, 255, 255, 255)
+            linePaint.strokeWidth = 3.6f
             canvas.drawPath(stagePath, linePaint)
 
-            // Línea de la etapa (grosor fino profesional)
-            val color = stageColors[index % stageColors.size]
-            linePaint.color = color
-            linePaint.strokeWidth = 1.8f
+            // Línea principal de la etapa
+            linePaint.color = stageColors[index % stageColors.size]
+            linePaint.strokeWidth = 2.1f
             canvas.drawPath(stagePath, linePaint)
         }
 
-        val firstTrack = stageTracks.firstOrNull()?.second
-        val lastTrack = stageTracks.lastOrNull()?.second
-        if (firstTrack != null && firstTrack.isNotEmpty()) {
-            val p = firstTrack.first()
-            val startTown = stages.firstOrNull()?.origin?.ifBlank { "Inicio" } ?: "Inicio"
-            drawMapPin(canvas, projectX(p.lon), projectY(p.lat), COLOR_EMERALD, "Inicio: $startTown")
-        }
-        if (lastTrack != null && lastTrack.isNotEmpty()) {
-            val p = lastTrack.last()
-            val endTown = stages.lastOrNull()?.destination?.ifBlank { "Meta" } ?: "Meta"
-            drawMapPin(canvas, projectX(p.lon), projectY(p.lat), COLOR_GOLD_DARK, "Meta: $endTown")
-        }
+        val occupiedRects = mutableListOf<RectF>()
+        val stagePrefix = if (isTravel) "D" else "E"
 
+        // Marcar claramente INICIO y FIN de cada etapa (evitando solapamientos en las etiquetas)
         stageTracks.forEachIndexed { index, (stg, pts) ->
-            if (index > 0 && pts.isNotEmpty()) {
-                val p = pts.first()
-                val x = projectX(p.lon)
-                val y = projectY(p.lat)
-                if (stg.origin.isNotBlank()) {
-                    drawTownMarker(canvas, x, y, stg.origin)
+            if (pts.isEmpty()) return@forEachIndexed
+            val stgColor = stageColors[index % stageColors.size]
+            val pStart = pts.first()
+            val pEnd = pts.last()
+
+            if (stageTracks.size == 1) {
+                val startLbl = if (stg.origin.isNotBlank()) "INICIO: ${stg.origin}" else "INICIO"
+                val endLbl = if (stg.destination.isNotBlank()) "FIN: ${stg.destination}" else "FIN"
+                occupiedRects.add(drawMapPin(canvas, projectX(pStart.lon), projectY(pStart.lat), COLOR_EMERALD, startLbl))
+                occupiedRects.add(drawMapPin(canvas, projectX(pEnd.lon), projectY(pEnd.lat), COLOR_GOLD_DARK, endLbl))
+            } else {
+                val sx = projectX(pStart.lon)
+                val sy = projectY(pStart.lat)
+                val ex = projectX(pEnd.lon)
+                val ey = projectY(pEnd.lat)
+
+                val startLbl = if (index == 0) "INICIO ${stagePrefix}${stg.dayNumber}" else "${stagePrefix}${stg.dayNumber} INI"
+                val startRect = RectF(sx - 24f, sy - 16f, sx + 24f, sy - 5f)
+                if (occupiedRects.none { RectF.intersects(it, startRect) }) {
+                    occupiedRects.add(drawMapPin(canvas, sx, sy, COLOR_EMERALD, startLbl))
+                } else {
+                    val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+                    canvas.drawCircle(sx, sy, 4.5f, dotP)
+                    dotP.color = COLOR_EMERALD
+                    canvas.drawCircle(sx, sy, 3.0f, dotP)
+                }
+
+                val endLbl = if (index == stageTracks.lastIndex) "FIN ${stagePrefix}${stg.dayNumber}" else "${stagePrefix}${stg.dayNumber} FIN"
+                val endRect = RectF(ex - 24f, ey - 16f, ex + 24f, ey - 5f)
+                if (occupiedRects.none { RectF.intersects(it, endRect) }) {
+                    occupiedRects.add(drawMapPin(canvas, ex, ey, stgColor, endLbl))
+                } else {
+                    val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+                    canvas.drawCircle(ex, ey, 4.5f, dotP)
+                    dotP.color = COLOR_GOLD_DARK
+                    canvas.drawCircle(ex, ey, 3.0f, dotP)
                 }
             }
         }
 
-        drawGraphicScaleBar(canvas, bounds, (bbMinLat + bbMaxLat) / 2.0, zoom, scale)
+        // Nombres de 5-8 localidades relevantes sobre satélite sin solapamiento
+        val totalKm = stageTracks.sumOf { it.first.distanceKm }
+        PdfSatelliteMapHelper.drawNonOverlappingSatelliteTownLabels(
+            canvas = canvas,
+            bounds = bounds,
+            points = allPoints,
+            stages = stageTracks.map { it.first },
+            totalKm = totalKm,
+            occupiedRects = occupiedRects,
+            projectX = ::projectX,
+            projectY = ::projectY
+        )
+
+        val zoom = calculateBestZoom(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, 7, 13, 14)
+        val metersPerTilePx = (40075016.686 * Math.cos(Math.toRadians((bbMinLat + bbMaxLat) / 2.0))) / (256.0 * (1 shl zoom))
+        val equivScale = (scaleMetersToPx * metersPerTilePx).toFloat()
+        drawGraphicScaleBar(canvas, bounds, (bbMinLat + bbMaxLat) / 2.0, zoom, equivScale)
         drawCompassRose(canvas, bounds)
-        drawPrintBadge(canvas, bounds)
+        drawPrintBadge(canvas, bounds, satResult.attribution)
 
         canvas.restore()
 
@@ -3308,23 +3354,44 @@ object PdfExporter {
                         bbMaxLon = (centerLon + neededLon / 2.0).coerceIn(-180.0, 180.0)
                     }
 
+                    val hasAnyGpxInZone = items.any { item ->
+                        item.stageLines.any { line -> line.size >= 2 }
+                    }
+                    val satResult = if (hasAnyGpxInZone) {
+                        PdfSatelliteMapHelper.fetchHighResSatelliteBitmap(
+                            context = context,
+                            minLat = bbMinLat,
+                            maxLat = bbMaxLat,
+                            minLon = bbMinLon,
+                            maxLon = bbMaxLon,
+                            targetW = mapRect.width().toInt().coerceAtLeast(100),
+                            targetH = mapRect.height().toInt().coerceAtLeast(100)
+                        )
+                    } else null
+
+                    if (hasAnyGpxInZone && satResult?.bitmap == null) {
+                        throw PdfSatelliteUnavailableException(
+                            satResult?.errorMessage ?: "No se pudo descargar la vista satélite para el mapa PDF."
+                        )
+                    }
+
                     val zoom = calculateBestZoom(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, 2, 13, 49)
-                    val mapBitmap = getHighResMapBitmap(
+                    val mapBitmap = satResult?.bitmap ?: getHighResMapBitmap(
                         context, bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, zoom,
                         mapRect.width().toInt().coerceAtLeast(100),
                         mapRect.height().toInt().coerceAtLeast(100),
                         maxTiles = 49
                     )
 
-                    val xMinTile = lonToTileX(bbMinLon, zoom)
-                    val xMaxTile = lonToTileX(bbMaxLon, zoom)
-                    val yMinMerc = latToMercatorY(bbMaxLat, zoom)
-                    val yMaxMerc = latToMercatorY(bbMinLat, zoom)
-                    val spanX = ((xMaxTile - xMinTile) * 256.0).coerceAtLeast(1.0)
-                    val spanY = ((yMaxMerc - yMinMerc) * 256.0).coerceAtLeast(1.0)
-                    val scale = minOf(mapRect.width() / spanX, mapRect.height() / spanY).toFloat()
-                    val actualW = (spanX * scale).toFloat()
-                    val actualH = (spanY * scale).toFloat()
+                    val mercMinX = PdfSatelliteMapHelper.lonToMercatorX(bbMinLon)
+                    val mercMaxX = PdfSatelliteMapHelper.lonToMercatorX(bbMaxLon)
+                    val mercMinY = PdfSatelliteMapHelper.latToMercatorYMeters(bbMinLat)
+                    val mercMaxY = PdfSatelliteMapHelper.latToMercatorYMeters(bbMaxLat)
+                    val spanX = (mercMaxX - mercMinX).coerceAtLeast(100.0)
+                    val spanY = (mercMaxY - mercMinY).coerceAtLeast(100.0)
+                    val scaleMetersToPx = minOf(mapRect.width() / spanX, mapRect.height() / spanY).toFloat()
+                    val actualW = (spanX * scaleMetersToPx).toFloat()
+                    val actualH = (spanY * scaleMetersToPx).toFloat()
                     val originX = mapRect.left + (mapRect.width() - actualW) / 2f
                     val originY = mapRect.top + (mapRect.height() - actualH) / 2f
 
@@ -3332,7 +3399,7 @@ object PdfExporter {
                     canvas.save()
                     canvas.clipPath(clipPath)
 
-                    paint.color = Color.rgb(245, 247, 250)
+                    paint.color = if (hasAnyGpxInZone) Color.rgb(15, 23, 42) else Color.rgb(245, 247, 250)
                     canvas.drawRect(mapRect, paint)
 
                     val destRect = RectF(originX, originY, originX + actualW, originY + actualH)
@@ -3342,10 +3409,21 @@ object PdfExporter {
                     }
                     canvas.drawBitmap(mapBitmap, null, destRect, bmpPaint)
 
-                    fun px(lon: Double) = originX + ((lonToTileX(lon, zoom) - xMinTile) * 256.0 * scale).toFloat()
-                    fun py(lat: Double) = originY + ((latToMercatorY(lat, zoom) - yMinMerc) * 256.0 * scale).toFloat()
+                    fun px(lon: Double) = originX + ((PdfSatelliteMapHelper.lonToMercatorX(lon) - mercMinX) * scaleMetersToPx).toFloat()
+                    fun py(lat: Double) = originY + ((mercMaxY - PdfSatelliteMapHelper.latToMercatorYMeters(lat)) * scaleMetersToPx).toFloat()
 
-                    drawMajorCityLabels(canvas, bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, ::px, ::py)
+                    val zonePoints = items.flatMap { it.allPoints }
+                    val occupiedRects = mutableListOf<RectF>()
+                    PdfSatelliteMapHelper.drawNonOverlappingSatelliteTownLabels(
+                        canvas = canvas,
+                        bounds = mapRect,
+                        points = zonePoints,
+                        stages = emptyList(),
+                        totalKm = 400.0,
+                        occupiedRects = occupiedRects,
+                        projectX = ::px,
+                        projectY = ::py
+                    )
 
                     val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
@@ -3356,13 +3434,8 @@ object PdfExporter {
                     for (item in items) {
                         for (line in item.stageLines) {
                             if (line.size < 2) continue
-                            val path = Path()
-                            for (i in line.indices) {
-                                val x = px(line[i].lon)
-                                val y = py(line[i].lat)
-                                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
-                            }
-                            linePaint.color = Color.argb(225, 255, 255, 255)
+                            val path = PdfSatelliteMapHelper.buildSegmentedTrackPath(line, ::px, ::py)
+                            linePaint.color = Color.argb(235, 255, 255, 255)
                             linePaint.strokeWidth = 4.6f
                             canvas.drawPath(path, linePaint)
 
@@ -3382,6 +3455,12 @@ object PdfExporter {
                             canvas.drawCircle(px(last.lon), py(last.lat), 2.8f, dotPaint)
                         }
                     }
+
+                    val metersPerTilePx = (40075016.686 * Math.cos(Math.toRadians((bbMinLat + bbMaxLat) / 2.0))) / (256.0 * (1 shl zoom))
+                    val equivScale = (scaleMetersToPx * metersPerTilePx).toFloat()
+                    drawGraphicScaleBar(canvas, mapRect, (bbMinLat + bbMaxLat) / 2.0, zoom, equivScale)
+                    drawCompassRose(canvas, mapRect)
+                    drawPrintBadge(canvas, mapRect, satResult?.attribution ?: PdfSatelliteMapHelper.ATTRIBUTION_OSM)
                     canvas.restore()
 
                     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
