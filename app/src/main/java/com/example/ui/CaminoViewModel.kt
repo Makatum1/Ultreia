@@ -783,63 +783,117 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    // --- GROQ AI STAGE GUIDE ---
+    // --- GROQ AI STAGE GUIDE (KEY + PASSCODE PROTECTED) ---
     private val _isGeneratingStageGuide = MutableStateFlow(false)
     val isGeneratingStageGuide: StateFlow<Boolean> = _isGeneratingStageGuide.asStateFlow()
 
-    private val _showAiLimitDialog = MutableStateFlow(false)
-    val showAiLimitDialog: StateFlow<Boolean> = _showAiLimitDialog.asStateFlow()
+    private val _remainingLimitedAiUses = MutableStateFlow(
+        com.example.data.ai.AiSecurityManager.getRemainingLimitedUses(application.applicationContext)
+    )
+    val remainingLimitedAiUses: StateFlow<Int> = _remainingLimitedAiUses.asStateFlow()
 
-    private val aiPrefs by lazy {
-        getApplication<Application>().getSharedPreferences("ultreia_ai_prefs", Context.MODE_PRIVATE)
+    private val _hasGroqApiKeyConfigured = MutableStateFlow(
+        com.example.data.ai.AiSecurityManager.hasGroqApiKey(application.applicationContext)
+    )
+    val hasGroqApiKeyConfigured: StateFlow<Boolean> = _hasGroqApiKeyConfigured.asStateFlow()
+
+    fun refreshAiStatus() {
+        val ctx = getApplication<Application>().applicationContext
+        _remainingLimitedAiUses.value = com.example.data.ai.AiSecurityManager.getRemainingLimitedUses(ctx)
+        _hasGroqApiKeyConfigured.value = com.example.data.ai.AiSecurityManager.hasGroqApiKey(ctx)
     }
 
-    private fun syncAiQuotaForToday(): Triple<Int, Int, Boolean> {
-        val today = LocalDate.now().toString()
-        val savedDate = aiPrefs.getString("ai_usage_date", "")
-        if (savedDate != today) {
-            aiPrefs.edit()
-                .putString("ai_usage_date", today)
-                .putInt("ai_usage_count", 0)
-                .putInt("ai_daily_limit", 3)
-                .apply()
-        }
-        val count = aiPrefs.getInt("ai_usage_count", 0)
-        val limit = aiPrefs.getInt("ai_daily_limit", 3)
-        val unlimited = aiPrefs.getBoolean("ai_unlimited_unlocked", false)
-        return Triple(count, limit, unlimited)
-    }
-
-    fun dismissAiLimitDialog() {
-        _showAiLimitDialog.value = false
-    }
-
-    fun unlockAiLimitWithPassword(password: String): Boolean {
-        return when (password.trim()) {
-            "Camino" -> {
-                syncAiQuotaForToday()
-                aiPrefs.edit().putInt("ai_daily_limit", 5).apply()
-                _showAiLimitDialog.value = false
-                _userMessage.value = "Desbloqueado: límite ampliado a 5 usos diarios."
-                true
-            }
-            "Toletolepilgrim" -> {
-                aiPrefs.edit().putBoolean("ai_unlimited_unlocked", true).apply()
-                _showAiLimitDialog.value = false
-                _userMessage.value = "Desbloqueado: usos ilimitados de IA activados."
-                true
-            }
-            else -> false
+    fun saveGroqApiKey(rawKey: String) {
+        val ctx = getApplication<Application>().applicationContext
+        val ok = com.example.data.ai.AiSecurityManager.saveGroqApiKey(ctx, rawKey)
+        _hasGroqApiKeyConfigured.value = com.example.data.ai.AiSecurityManager.hasGroqApiKey(ctx)
+        _userMessage.value = when {
+            !ok -> "No se pudo cifrar la clave de Groq en este dispositivo."
+            rawKey.trim().isBlank() -> "Clave de Groq eliminada."
+            else -> "Clave de Groq guardada de forma segura."
         }
     }
 
-    fun generateStageGuideWithAi(stage: StageEntity, onResult: (String) -> Unit) {
+    fun notifyMissingGroqKey() {
+        _userMessage.value = "Configura primero tu clave API de Groq en Ajustes."
+    }
+
+    fun requestAiGeneration(
+        stage: StageEntity,
+        onNeedsPasscode: () -> Unit,
+        onResult: (String) -> Unit
+    ) {
         if (_isGeneratingStageGuide.value) return
-        val (count, limit, unlimited) = syncAiQuotaForToday()
-        if (!unlimited && count >= limit) {
-            _showAiLimitDialog.value = true
+        val ctx = getApplication<Application>().applicationContext
+        if (!com.example.data.ai.AiSecurityManager.hasGroqApiKey(ctx)) {
+            notifyMissingGroqKey()
             return
         }
+        val storedTier = com.example.data.ai.AiSecurityManager.getStoredTier(ctx)
+        val remaining = com.example.data.ai.AiSecurityManager.getRemainingLimitedUses(ctx)
+        _remainingLimitedAiUses.value = remaining
+
+        when (storedTier) {
+            com.example.data.ai.StoredAiTier.UNLIMITED -> {
+                launchAiGuideGeneration(stage, com.example.data.ai.AiPasscodeTier.UNLIMITED, onResult)
+            }
+            com.example.data.ai.StoredAiTier.LIMITED -> {
+                if (remaining > 0) {
+                    launchAiGuideGeneration(stage, com.example.data.ai.AiPasscodeTier.LIMITED, onResult)
+                } else {
+                    onNeedsPasscode()
+                }
+            }
+            com.example.data.ai.StoredAiTier.NONE -> {
+                onNeedsPasscode()
+            }
+        }
+    }
+
+    /**
+     * Valida la clave de acceso y guarda el nivel autorizado para no volver a pedirla.
+     * Devuelve null si arranca la generación, o un mensaje de error para mostrar en el diálogo.
+     */
+    fun submitAiPasscodeAndGenerate(
+        stage: StageEntity,
+        passcode: String,
+        onResult: (String) -> Unit
+    ): String? {
+        if (_isGeneratingStageGuide.value) return null
+        val ctx = getApplication<Application>().applicationContext
+        if (!com.example.data.ai.AiSecurityManager.hasGroqApiKey(ctx)) {
+            return "Configura primero tu clave API de Groq en Ajustes."
+        }
+
+        val tier = com.example.data.ai.AiSecurityManager.verifyPasscode(passcode)
+        if (tier == com.example.data.ai.AiPasscodeTier.INVALID) {
+            return "Contraseña incorrecta."
+        }
+
+        val remaining = com.example.data.ai.AiSecurityManager.getRemainingLimitedUses(ctx)
+        _remainingLimitedAiUses.value = remaining
+        if (tier == com.example.data.ai.AiPasscodeTier.LIMITED && remaining <= 0) {
+            return "Has agotado los 3 usos diarios de la clave limitada. Se reiniciará a las 00:00."
+        }
+
+        com.example.data.ai.AiSecurityManager.saveStoredTier(
+            ctx,
+            if (tier == com.example.data.ai.AiPasscodeTier.UNLIMITED) {
+                com.example.data.ai.StoredAiTier.UNLIMITED
+            } else {
+                com.example.data.ai.StoredAiTier.LIMITED
+            }
+        )
+        launchAiGuideGeneration(stage, tier, onResult)
+        return null
+    }
+
+    private fun launchAiGuideGeneration(
+        stage: StageEntity,
+        tier: com.example.data.ai.AiPasscodeTier,
+        onResult: (String) -> Unit
+    ) {
+        val ctx = getApplication<Application>().applicationContext
         viewModelScope.launch {
             _isGeneratingStageGuide.value = true
             try {
@@ -849,14 +903,14 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                     stage = stage,
                     caminoTitle = caminoTitle,
                     accommodations = stageAccs,
-                    context = getApplication<Application>().applicationContext
+                    context = ctx
                 )
                 result.onSuccess { guideText ->
-                    if (!unlimited) {
-                        val newCount = aiPrefs.getInt("ai_usage_count", 0) + 1
-                        aiPrefs.edit().putInt("ai_usage_count", newCount).apply()
-                        if (newCount >= limit) {
-                            _userMessage.value = "Has agotado el límite diario de IA ($newCount/$limit). Se reiniciará a las 00:00."
+                    if (tier == com.example.data.ai.AiPasscodeTier.LIMITED) {
+                        val updatedRemaining = com.example.data.ai.AiSecurityManager.consumeLimitedUse(ctx)
+                        _remainingLimitedAiUses.value = updatedRemaining
+                        if (updatedRemaining == 0) {
+                            _userMessage.value = "Has agotado tus 3 usos diarios con clave limitada. Se reiniciará a las 00:00."
                         }
                     }
                     onResult(guideText)

@@ -2,7 +2,6 @@ package com.example.data.ai
 
 import android.content.Context
 import android.location.Geocoder
-import com.example.BuildConfig
 import com.example.data.gpx.GpxParser
 import com.example.data.model.AccommodationEntity
 import com.example.data.model.GpxPoint
@@ -128,10 +127,10 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
         accommodations: List<AccommodationEntity> = emptyList(),
         context: Context? = null
     ): Result<String> = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GROQ_API_KEY.trim()
+        val apiKey = if (context != null) AiSecurityManager.getGroqApiKey(context).orEmpty() else ""
         if (apiKey.isBlank()) {
             return@withContext Result.failure(
-                IllegalStateException("Falta configurar GROQ_API_KEY en local.properties")
+                IllegalStateException("Configura tu clave API de Groq en Ajustes para usar esta función.")
             )
         }
 

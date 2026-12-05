@@ -787,12 +787,14 @@ fun SettingsScreen(
     val cloudEmail by viewModel.cloudEmail.collectAsStateWithLifecycle()
     val cloudBackups by viewModel.cloudBackups.collectAsStateWithLifecycle()
     val showCloudBackupPicker by viewModel.showCloudBackupPicker.collectAsStateWithLifecycle()
+    val hasGroqApiKeyConfigured by viewModel.hasGroqApiKeyConfigured.collectAsStateWithLifecycle()
 
     var isLanguageExpanded by remember { mutableStateOf(false) }
     var isExportImportExpanded by remember { mutableStateOf(false) }
     var showExportSelectionDialog by remember { mutableStateOf(false) }
     var showGlobalExportDialog by remember { mutableStateOf(false) }
     var showGlobalImportDialog by remember { mutableStateOf(false) }
+    var showGroqApiKeyDialog by remember { mutableStateOf(false) }
 
     // File picker launcher for ZIP and JSON import
     val importFileLauncher = rememberLauncherForActivityResult(
@@ -1058,6 +1060,46 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Sección: Inteligencia Artificial (Groq) - Clave cifrada por dispositivo
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showGroqApiKeyDialog = true },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Key, contentDescription = null, tint = CaminoBlue)
+                        Column {
+                            Text("Clave API de Groq (IA)", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (hasGroqApiKeyConfigured) {
+                                    "Configurada y cifrada en este dispositivo"
+                                } else {
+                                    "Sin configurar (toca para introducirla una vez)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = CaminoBlue)
                 }
             }
         }
@@ -1340,6 +1382,79 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(onClick = { viewModel.dismissCloudBackupPicker() }) {
                     Text(viewModel.string("cancel"))
+                }
+            }
+        )
+    }
+
+    if (showGroqApiKeyDialog) {
+        var apiKeyInput by remember { mutableStateOf("") }
+        var keyVisible by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showGroqApiKeyDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Key, contentDescription = null, tint = CaminoBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Clave API de Groq", fontWeight = FontWeight.Bold, color = CaminoBlue)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Introduce la clave API de Groq (gsk_...) una sola vez en este dispositivo. Se guardará cifrada con Android Keystore y fuera de copias de seguridad.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = apiKeyInput,
+                        onValueChange = { apiKeyInput = it },
+                        label = { Text("Clave API de Groq") },
+                        singleLine = true,
+                        visualTransformation = if (keyVisible) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { keyVisible = !keyVisible }) {
+                                Icon(
+                                    imageVector = if (keyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (keyVisible) "Ocultar" else "Mostrar"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveGroqApiKey(apiKeyInput)
+                        showGroqApiKeyDialog = false
+                    },
+                    enabled = apiKeyInput.trim().isNotBlank()
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (hasGroqApiKeyConfigured) {
+                        TextButton(
+                            onClick = {
+                                viewModel.saveGroqApiKey("")
+                                showGroqApiKeyDialog = false
+                            }
+                        ) {
+                            Text("Borrar", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { showGroqApiKeyDialog = false }) {
+                        Text(viewModel.string("cancel"))
+                    }
                 }
             }
         )

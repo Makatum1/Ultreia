@@ -1347,42 +1347,86 @@ fun EditTipsDialog(
     onSave: (String) -> Unit
 ) {
     var tips by remember { mutableStateOf(currentTips) }
+    val dialogContext = androidx.compose.ui.platform.LocalContext.current
     val isGeneratingAi by viewModel?.isGeneratingStageGuide?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(false) }
-    val showAiLimitDialog by viewModel?.showAiLimitDialog?.collectAsStateWithLifecycle()
+    val remainingLimitedUses by viewModel?.remainingLimitedAiUses?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(com.example.data.ai.AiSecurityManager.DAILY_LIMITED_USES) }
+    val hasGroqKey by viewModel?.hasGroqApiKeyConfigured?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(false) }
+
+    var showReplaceConfirmDialog by remember { mutableStateOf(false) }
+    var showPasscodeDialog by remember { mutableStateOf(false) }
+
     val editTerm = viewModel?.string("edit_btn") ?: "Editar"
     val tipsTitle = if (isTravel) viewModel?.string("trip_tips") ?: "Resumen del Día" else viewModel?.string("stage_tips") ?: "Consejos del Día"
 
-    if (showAiLimitDialog) {
+    if (showReplaceConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showReplaceConfirmDialog = false },
+            title = {
+                Text("¿Reemplazar guía actual?", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Ya hay texto en Consejos del Día. Si continúas, la nueva guía generada por IA sustituirá el contenido actual (podrás editarlo antes de guardar).",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showReplaceConfirmDialog = false
+                        viewModel?.refreshAiStatus()
+                        if (stage != null && viewModel != null) {
+                            viewModel.requestAiGeneration(
+                                stage = stage,
+                                onNeedsPasscode = { showPasscodeDialog = true },
+                                onResult = { generated -> tips = generated }
+                            )
+                        }
+                    }
+                ) {
+                    Text("Reemplazar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showReplaceConfirmDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showPasscodeDialog && stage != null && viewModel != null) {
         var passwordInput by remember { mutableStateOf("") }
         var passwordVisible by remember { mutableStateOf(false) }
-        var passwordError by remember { mutableStateOf(false) }
+        var passwordError by remember { mutableStateOf<String?>(null) }
 
         AlertDialog(
-            onDismissRequest = { viewModel?.dismissAiLimitDialog() },
+            onDismissRequest = { showPasscodeDialog = false },
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Lock, contentDescription = null, tint = CaminoBlue)
                     Spacer(Modifier.width(8.dp))
-                    Text("Límite diario alcanzado", fontWeight = FontWeight.Bold)
+                    Text("Acceso a IA", fontWeight = FontWeight.Bold)
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Has superado el límite diario de usos de la IA. El servicio se reinicia automáticamente a las 00:00. Para desbloquear más usos, contacta con el administrador.",
+                        text = "Introduce la contraseña para generar la guía. Usos restantes hoy (clave limitada): $remainingLimitedUses de ${com.example.data.ai.AiSecurityManager.DAILY_LIMITED_USES}. El contador limitado se renueva a las 00:00.",
                         style = MaterialTheme.typography.bodySmall
                     )
                     OutlinedTextField(
                         value = passwordInput,
                         onValueChange = {
                             passwordInput = it
-                            passwordError = false
+                            passwordError = null
                         },
-                        label = { Text("Contraseña de desbloqueo") },
+                        label = { Text("Contraseña") },
                         singleLine = true,
-                        isError = passwordError,
+                        isError = passwordError != null,
                         visualTransformation = if (passwordVisible) {
                             androidx.compose.ui.text.input.VisualTransformation.None
                         } else {
@@ -1398,9 +1442,9 @@ fun EditTipsDialog(
                         },
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (passwordError) {
+                    if (passwordError != null) {
                         Text(
-                            text = "Contraseña incorrecta",
+                            text = passwordError!!,
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.labelSmall
                         )
@@ -1410,17 +1454,21 @@ fun EditTipsDialog(
             confirmButton = {
                 Button(
                     onClick = {
-                        val ok = viewModel?.unlockAiLimitWithPassword(passwordInput) == true
-                        if (!ok) {
-                            passwordError = true
+                        val err = viewModel.submitAiPasscodeAndGenerate(stage, passwordInput) { generated ->
+                            tips = generated
+                        }
+                        if (err == null) {
+                            showPasscodeDialog = false
+                        } else {
+                            passwordError = err
                         }
                     }
                 ) {
-                    Text("Desbloquear")
+                    Text("Generar")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { viewModel?.dismissAiLimitDialog() }) {
+                TextButton(onClick = { showPasscodeDialog = false }) {
                     Text("Cerrar")
                 }
             }
@@ -1473,8 +1521,17 @@ fun EditTipsDialog(
                 if (!isTravel && stage != null && viewModel != null) {
                     OutlinedButton(
                         onClick = {
-                            viewModel.generateStageGuideWithAi(stage) { generated ->
-                                tips = generated
+                            viewModel.refreshAiStatus()
+                            if (!hasGroqKey && !com.example.data.ai.AiSecurityManager.hasGroqApiKey(dialogContext)) {
+                                viewModel.notifyMissingGroqKey()
+                            } else if (tips.isNotBlank()) {
+                                showReplaceConfirmDialog = true
+                            } else {
+                                viewModel.requestAiGeneration(
+                                    stage = stage,
+                                    onNeedsPasscode = { showPasscodeDialog = true },
+                                    onResult = { generated -> tips = generated }
+                                )
                             }
                         },
                         enabled = !isGeneratingAi,

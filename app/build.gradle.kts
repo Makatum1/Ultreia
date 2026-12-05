@@ -1,6 +1,10 @@
 // import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.Properties
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 plugins {
   alias(libs.plugins.android.application)
@@ -29,10 +33,25 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    val groqApiKey = (localProps.getProperty("GROQ_API_KEY") ?: System.getenv("GROQ_API_KEY") ?: "")
-      .trim()
-      .replace("\"", "\\\"")
-    buildConfigField("String", "GROQ_API_KEY", "\"$groqApiKey\"")
+    fun hashPasscodeWithSalt(passcode: String): Pair<String, String> {
+      if (passcode.isBlank()) return "" to ""
+      val salt = ByteArray(16)
+      SecureRandom().nextBytes(salt)
+      val spec = PBEKeySpec(passcode.toCharArray(), salt, 120_000, 256)
+      val hash = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+      val enc = Base64.getEncoder()
+      return enc.encodeToString(salt) to enc.encodeToString(hash)
+    }
+
+    val limitedPass = (localProps.getProperty("AI_LIMITED_PASSCODE") ?: System.getenv("AI_LIMITED_PASSCODE") ?: "").trim()
+    val unlimitedPass = (localProps.getProperty("AI_UNLIMITED_PASSCODE") ?: System.getenv("AI_UNLIMITED_PASSCODE") ?: "").trim()
+    val (limitedSalt, limitedHash) = hashPasscodeWithSalt(limitedPass)
+    val (unlimitedSalt, unlimitedHash) = hashPasscodeWithSalt(unlimitedPass)
+
+    buildConfigField("String", "AI_LIMITED_SALT", "\"$limitedSalt\"")
+    buildConfigField("String", "AI_LIMITED_HASH", "\"$limitedHash\"")
+    buildConfigField("String", "AI_UNLIMITED_SALT", "\"$unlimitedSalt\"")
+    buildConfigField("String", "AI_UNLIMITED_HASH", "\"$unlimitedHash\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
