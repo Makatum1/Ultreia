@@ -220,3 +220,7 @@ dependencies {
   // "ksp"(libs.moshi.kotlin.codegen)
 }
 
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
+

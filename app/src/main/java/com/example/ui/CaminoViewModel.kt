@@ -576,12 +576,18 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         if (!hasRoutes) return
         val now = System.currentTimeMillis()
         val lastTs = backupPrefs.getLong("last_backup_timestamp", 0L)
-        if (lastTs == 0L) {
-            backupPrefs.edit().putLong("last_backup_timestamp", now).apply()
-            return
+        val referenceTs = if (lastTs > 0L) {
+            lastTs
+        } else {
+            val firstUnbacked = backupPrefs.getLong("first_unbacked_seen_timestamp", 0L)
+            if (firstUnbacked == 0L) {
+                backupPrefs.edit().putLong("first_unbacked_seen_timestamp", now).apply()
+                return
+            }
+            firstUnbacked
         }
         val sevenDaysMs = 7L * 24L * 60L * 60L * 1000L
-        val elapsedMs = now - lastTs
+        val elapsedMs = now - referenceTs
         if (elapsedMs >= sevenDaysMs) {
             val today = LocalDate.now().toString()
             val lastPromptDay = backupPrefs.getString("last_reminder_day", "")
@@ -1053,6 +1059,10 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         coverPhotoUri: String? = null
     ) {
         viewModelScope.launch {
+            val ctx = getApplication<Application>().applicationContext
+            val localCover = coverPhotoUri?.takeIf { it.isNotBlank() }?.let {
+                com.example.data.backup.MediaStorageHelper.copyUriToInternalMedia(ctx, it, "covers")
+            }
             val id = repository.insertCamino(
                 CaminoEntity(
                     title = title.ifBlank { if (isTravelGuide) "Mi Viaje" else "Mi Camino" },
@@ -1060,7 +1070,7 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
                     pilgrimName = "",
                     startDate = startDate.ifBlank { "10/05/2026" },
                     isTravelGuide = isTravelGuide,
-                    coverPhotoUri = coverPhotoUri
+                    coverPhotoUri = localCover
                 )
             )
             _userMessage.value = if (isTravelGuide) "¡Viaje \"$title\" creado con éxito!" else "¡Camino \"$title\" creado con éxito!"
@@ -1590,6 +1600,53 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    data class PendingGpxReplacement(
+        val stageId: Long,
+        val gpxContent: String,
+        val distanceKm: Double,
+        val gainM: Int,
+        val lossM: Int
+    )
+
+    private val _pendingGpxReplacement = MutableStateFlow<PendingGpxReplacement?>(null)
+    val pendingGpxReplacement: StateFlow<PendingGpxReplacement?> = _pendingGpxReplacement.asStateFlow()
+
+    fun validateAndImportGpxToStage(stageId: Long, gpxContent: String, markAsCompleted: Boolean = false) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val parsed = try {
+                GpxParser.parse(gpxContent)
+            } catch (_: Exception) {
+                null
+            }
+            if (parsed == null || parsed.points.isEmpty()) {
+                _userMessage.value = "El archivo GPX no es válido o no contiene puntos de trazado."
+                return@launch
+            }
+            val currentStage = repository.getStageByIdOnce(stageId)
+            if (currentStage != null && !currentStage.gpxTrackJson.isNullOrBlank()) {
+                _pendingGpxReplacement.value = PendingGpxReplacement(
+                    stageId = stageId,
+                    gpxContent = gpxContent,
+                    distanceKm = parsed.distanceKm,
+                    gainM = parsed.elevationGainM,
+                    lossM = parsed.elevationLossM
+                )
+            } else {
+                importGpxToStage(stageId, gpxContent, markAsCompleted)
+            }
+        }
+    }
+
+    fun confirmPendingGpxReplacement() {
+        val pending = _pendingGpxReplacement.value ?: return
+        _pendingGpxReplacement.value = null
+        importGpxToStage(pending.stageId, pending.gpxContent, markAsCompleted = false)
+    }
+
+    fun dismissPendingGpxReplacement() {
+        _pendingGpxReplacement.value = null
+    }
+
     fun importGpxToStage(stageId: Long, gpxContent: String, markAsCompleted: Boolean = false) {
         viewModelScope.launch(Dispatchers.IO) {
             val updated = repository.importGpxIntoStage(stageId, gpxContent, markAsCompleted)
@@ -1702,13 +1759,17 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addVivenciaToStage(stageId: Long, note: String, photoUri: String?, dateStr: String = "") {
         viewModelScope.launch {
+            val ctx = getApplication<Application>().applicationContext
+            val safePhotoUri = photoUri?.takeIf { it.isNotBlank() }?.let {
+                com.example.data.backup.MediaStorageHelper.copyUriToInternalMedia(ctx, it, "vivencias")
+            }
             val currentStage = repository.getStageByIdOnce(stageId) ?: return@launch
             val currentList = parseVivencias(currentStage.vivenciasJson, currentStage.diaryNotes, currentStage.diaryPhotoUri).toMutableList()
             currentList.add(
                 VivenciaItem(
                     id = java.util.UUID.randomUUID().toString(),
                     note = note,
-                    photoUri = photoUri,
+                    photoUri = safePhotoUri,
                     dateStr = dateStr,
                     timestamp = System.currentTimeMillis()
                 )
@@ -1725,9 +1786,14 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateVivenciaInStage(stageId: Long, vivencia: VivenciaItem) {
         viewModelScope.launch {
+            val ctx = getApplication<Application>().applicationContext
+            val safePhoto = vivencia.photoUri?.takeIf { it.isNotBlank() }?.let {
+                com.example.data.backup.MediaStorageHelper.copyUriToInternalMedia(ctx, it, "vivencias")
+            }
+            val safeVivencia = vivencia.copy(photoUri = safePhoto)
             val currentStage = repository.getStageByIdOnce(stageId) ?: return@launch
             val currentList = parseVivencias(currentStage.vivenciasJson, currentStage.diaryNotes, currentStage.diaryPhotoUri).map {
-                if (it.id == vivencia.id) vivencia else it
+                if (it.id == safeVivencia.id) safeVivencia else it
             }
             val updatedJson = serializeVivencias(currentList)
             repository.updateStage(currentStage.copy(
@@ -1756,13 +1822,15 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
     // Stage Attached Files Management
     fun addStageAttachedFile(stageId: Long, name: String, uriStr: String, sizeBytes: Long = 0, mimeType: String = "") {
         viewModelScope.launch {
+            val ctx = getApplication<Application>().applicationContext
+            val localUri = com.example.data.backup.MediaStorageHelper.copyUriToInternalMedia(ctx, uriStr, "stage_files", name)
             val stage = repository.getStageByIdOnce(stageId) ?: return@launch
             val list = parseAttachedFiles(stage.attachedFilesJson).toMutableList()
             val existingIndex = list.indexOfFirst { it.name.equals(name, ignoreCase = true) }
             val newFile = AttachedFile(
                 id = if (existingIndex != -1) list[existingIndex].id else java.util.UUID.randomUUID().toString(),
                 name = name,
-                uri = uriStr,
+                uri = localUri,
                 sizeBytes = sizeBytes,
                 mimeType = mimeType
             )
@@ -1811,13 +1879,15 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
 
     fun addStageExpensePdf(stageId: Long, name: String, filePath: String) {
         viewModelScope.launch {
+            val ctx = getApplication<Application>().applicationContext
+            val localUri = com.example.data.backup.MediaStorageHelper.copyUriToInternalMedia(ctx, filePath, "expense_pdfs", name)
             val stage = repository.getStageByIdOnce(stageId) ?: return@launch
             val list = parseExpensePdfs(stage).toMutableList()
             list.add(
                 AttachedFile(
                     id = java.util.UUID.randomUUID().toString(),
                     name = name,
-                    uri = filePath,
+                    uri = localUri,
                     mimeType = "application/pdf"
                 )
             )
@@ -2025,13 +2095,15 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
     // Attached files management
     fun addAttachedFile(caminoId: Long, name: String, uriStr: String, sizeBytes: Long = 0, mimeType: String = "") {
         viewModelScope.launch {
+            val ctx = getApplication<Application>().applicationContext
+            val localUri = com.example.data.backup.MediaStorageHelper.copyUriToInternalMedia(ctx, uriStr, "camino_files", name)
             val camino = repository.getCaminoByIdOnce(caminoId) ?: return@launch
             val list = parseAttachedFiles(camino.attachedFilesJson).toMutableList()
             list.add(
                 AttachedFile(
                     id = java.util.UUID.randomUUID().toString(),
                     name = name,
-                    uri = uriStr,
+                    uri = localUri,
                     sizeBytes = sizeBytes,
                     mimeType = mimeType
                 )

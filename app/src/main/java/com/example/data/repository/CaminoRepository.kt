@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.example.data.db.AppDatabase
 import com.example.data.gpx.GpxParser
 import com.example.data.model.AccommodationEntity
@@ -28,6 +29,8 @@ class CaminoRepository(val context: Context) {
 
     private val db = AppDatabase.getInstance(context)
     private val dao = db.caminoDao()
+
+    suspend fun <T> runInTransaction(block: suspend () -> T): T = db.withTransaction { block() }
 
     suspend fun clearAllData() = withContext(Dispatchers.IO) {
         dao.deleteAllAccommodations()

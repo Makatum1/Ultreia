@@ -1360,6 +1360,31 @@ fun AttachedFilesSection(
             } else {
                 Spacer(Modifier.height(10.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    var attachedFileToDelete by remember { mutableStateOf<com.example.data.model.AttachedFile?>(null) }
+                    if (attachedFileToDelete != null) {
+                        val targetFile = attachedFileToDelete!!
+                        AlertDialog(
+                            onDismissRequest = { attachedFileToDelete = null },
+                            title = { Text("¿Eliminar archivo adjunto?", fontWeight = FontWeight.Bold) },
+                            text = { Text("¿Seguro que quieres eliminar \"${targetFile.name}\"?") },
+                            confirmButton = {
+                                Button(
+                                    onClick = {
+                                        viewModel.removeAttachedFile(camino.id, targetFile.id)
+                                        attachedFileToDelete = null
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                ) {
+                                    Text("Eliminar")
+                                }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { attachedFileToDelete = null }) {
+                                    Text("Cancelar")
+                                }
+                            }
+                        )
+                    }
                     attachedFiles.forEach { file ->
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -1427,7 +1452,7 @@ fun AttachedFilesSection(
                                     }
 
                                     IconButton(
-                                        onClick = { viewModel.removeAttachedFile(camino.id, file.id) },
+                                        onClick = { attachedFileToDelete = file },
                                         modifier = Modifier.size(32.dp)
                                     ) {
                                         Icon(Icons.Default.Delete, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))

@@ -17,7 +17,7 @@ import com.example.data.model.StageEntity
         AccommodationEntity::class
     ],
     version = 8,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
 
@@ -55,7 +55,6 @@ abstract class AppDatabase : RoomDatabase() {
                     "ultreia_camino_database.db"
                 )
                 .addMigrations(MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
-                .fallbackToDestructiveMigration(dropAllTables = true)
                 .build()
                 INSTANCE = instance
                 instance

@@ -139,7 +139,69 @@ object BackupManager {
         repository: CaminoRepository
     ): File? = withContext(Dispatchers.IO) {
         try {
-            val jsonString = serializeCaminosToJson(caminos, repository)
+            val mediaEntries = LinkedHashMap<String, ByteArray>()
+            val uriToZipRef = HashMap<String, String>()
+            var mediaIdx = 0
+
+            fun packUri(uriStr: String?): String {
+                val trimmed = uriStr?.trim().orEmpty()
+                if (trimmed.isBlank()) return ""
+                uriToZipRef[trimmed]?.let { return it }
+                val loaded = MediaStorageHelper.readBytesFromUri(context, trimmed) ?: return trimmed
+                val (rawName, bytes) = loaded
+                val safeName = rawName.replace(Regex("[\\\\/:*?\"<>|]"), "_").replace(Regex("\\s+"), "_").take(60).ifBlank { "file" }
+                mediaIdx++
+                val zipPath = "media/${mediaIdx}_$safeName"
+                val refToken = "ultreia_zip_media/${mediaIdx}_$safeName"
+                mediaEntries[zipPath] = bytes
+                uriToZipRef[trimmed] = refToken
+                return refToken
+            }
+
+            fun packJsonArrayField(jsonStr: String, fieldKey: String): String {
+                if (jsonStr.isBlank() || jsonStr == "[]") return jsonStr
+                return try {
+                    val arr = JSONArray(jsonStr)
+                    for (i in 0 until arr.length()) {
+                        val item = arr.optJSONObject(i) ?: continue
+                        val rawUri = item.optString(fieldKey, "")
+                        if (rawUri.isNotBlank()) {
+                            item.put(fieldKey, packUri(rawUri))
+                        }
+                    }
+                    arr.toString()
+                } catch (_: Exception) {
+                    jsonStr
+                }
+            }
+
+            val root = JSONObject()
+            root.put("version", 3)
+            root.put("appName", "Ultreia")
+            root.put("exportedAt", System.currentTimeMillis())
+
+            val caminosArray = JSONArray()
+            for (camino in caminos) {
+                val stages = repository.getStagesForCaminoOnce(camino.id).map { st ->
+                    st.copy(
+                        diaryPhotoUri = st.diaryPhotoUri?.let { packUri(it).takeIf { p -> p.isNotBlank() } },
+                        vivenciasJson = packJsonArrayField(st.vivenciasJson, "photoUri"),
+                        attachedFilesJson = packJsonArrayField(st.attachedFilesJson, "uri"),
+                        expensePdfUri = st.expensePdfUri?.let { packUri(it).takeIf { p -> p.isNotBlank() } },
+                        expensePdfsJson = packJsonArrayField(st.expensePdfsJson, "uri")
+                    )
+                }
+                val packedCamino = camino.copy(
+                    coverPhotoUri = camino.coverPhotoUri?.let { packUri(it).takeIf { p -> p.isNotBlank() } },
+                    attachedFilesJson = packJsonArrayField(camino.attachedFilesJson, "uri")
+                )
+                val allAccommodations = repository.getAllAccommodationsForCaminoOnce(camino.id)
+                val accMap = allAccommodations.groupBy { it.stageId }
+                caminosArray.put(serializeCamino(packedCamino, stages, accMap))
+            }
+            root.put("caminos", caminosArray)
+            val jsonString = root.toString(2)
+
             val outputDir = File(context.cacheDir, "backups")
             if (!outputDir.exists()) outputDir.mkdirs()
 
@@ -147,10 +209,15 @@ object BackupManager {
             val zipFile = File(outputDir, actualName)
             FileOutputStream(zipFile).use { fos ->
                 ZipOutputStream(fos).use { zos ->
-                    val entry = ZipEntry("ultreia_backup.json")
-                    zos.putNextEntry(entry)
+                    zos.putNextEntry(ZipEntry("ultreia_backup.json"))
                     zos.write(jsonString.toByteArray(Charsets.UTF_8))
                     zos.closeEntry()
+
+                    for ((entryPath, bytes) in mediaEntries) {
+                        zos.putNextEntry(ZipEntry(entryPath))
+                        zos.write(bytes)
+                        zos.closeEntry()
+                    }
                 }
             }
             zipFile
@@ -289,18 +356,39 @@ object BackupManager {
                     headerBytes[3] == 0x04.toByte()
 
             if (isZip) {
+                var jsonText: String? = null
+                val mediaUriMap = HashMap<String, String>()
                 ZipInputStream(bufferedStream).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
                     while (entry != null) {
                         val name = entry.name
                         val isSafeEntry = !name.contains("..") && !name.startsWith("/") && !name.startsWith("\\")
-                        if (!entry.isDirectory && isSafeEntry && name.endsWith(".json", ignoreCase = true)) {
-                            return@withContext readStreamLimited(zis)
+                        if (!entry.isDirectory && isSafeEntry) {
+                            if (name.endsWith(".json", ignoreCase = true) && jsonText == null) {
+                                jsonText = readStreamLimited(zis)
+                            } else if (name.startsWith("media/", ignoreCase = true)) {
+                                val bytes = readBinaryStreamLimited(zis)
+                                if (bytes != null) {
+                                    val restoredUri = MediaStorageHelper.saveImportedMediaBytes(context, name, bytes)
+                                    if (restoredUri != null) {
+                                        val token = "ultreia_zip_media/" + name.removePrefix("media/").removePrefix("MEDIA/")
+                                        mediaUriMap[token] = restoredUri
+                                    }
+                                }
+                            }
                         }
                         entry = zis.nextEntry
                     }
                 }
-                null
+                if (jsonText != null && mediaUriMap.isNotEmpty()) {
+                    var resolvedJson = jsonText!!
+                    for ((token, localUri) in mediaUriMap) {
+                        resolvedJson = resolvedJson.replace(token, localUri)
+                    }
+                    resolvedJson
+                } else {
+                    jsonText
+                }
             } else {
                 readStreamLimited(bufferedStream)
             }
@@ -308,6 +396,22 @@ object BackupManager {
             e.printStackTrace()
             null
         }
+    }
+
+    private fun readBinaryStreamLimited(input: InputStream, maxBytes: Long = 40L * 1024L * 1024L): ByteArray? {
+        val baos = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                return null
+            }
+            baos.write(buffer, 0, read)
+        }
+        return if (baos.size() > 0) baos.toByteArray() else null
     }
 
     private fun readStreamLimited(input: InputStream, maxBytes: Long = 100L * 1024L * 1024L): String? {
@@ -397,7 +501,11 @@ object BackupManager {
                     vivenciasJson = stageObj.optString("vivenciasJson", "[]"),
                     attachedFilesJson = stageObj.optString("attachedFilesJson", "[]"),
                     agendaJson = stageObj.optString("agendaJson", "[]"),
-                    gpxTrackJson = stageObj.optString("gpxTrackJson").takeIf { it.isNotBlank() }
+                    gpxTrackJson = stageObj.optString("gpxTrackJson").takeIf { it.isNotBlank() },
+                    spentAmount = stageObj.optDouble("spentAmount", 0.0),
+                    expensePdfUri = stageObj.optString("expensePdfUri").takeIf { it.isNotBlank() },
+                    expensePdfName = stageObj.optString("expensePdfName").takeIf { it.isNotBlank() },
+                    expensePdfsJson = stageObj.optString("expensePdfsJson", "[]")
                 )
                 stagesList.add(stage)
 
@@ -456,49 +564,51 @@ object BackupManager {
         overwrittenCaminoIds: Set<Long>,
         repository: CaminoRepository
     ): Int = withContext(Dispatchers.IO) {
-        val existing = repository.getAllCaminosOnce()
-        var importedCount = 0
+        repository.runInTransaction {
+            val existing = repository.getAllCaminosOnce()
+            var importedCount = 0
 
-        for (parsed in parsedList) {
-            val normParsed = normalizeName(parsed.camino.title)
-            val match = existing.firstOrNull { 
-                it.isTravelGuide == parsed.camino.isTravelGuide && normalizeName(it.title) == normParsed 
-            }
-
-            val targetCaminoId: Long
-            if (match != null && overwrittenCaminoIds.contains(match.id)) {
-                // Overwrite existing in the same profile
-                val oldStages = repository.getStagesForCaminoOnce(match.id)
-                for (oldStage in oldStages) {
-                    repository.deleteStage(oldStage)
+            for (parsed in parsedList) {
+                val normParsed = normalizeName(parsed.camino.title)
+                val match = existing.firstOrNull {
+                    it.isTravelGuide == parsed.camino.isTravelGuide && normalizeName(it.title) == normParsed
                 }
-                val updatedCamino = parsed.camino.copy(id = match.id, isTravelGuide = match.isTravelGuide)
-                repository.updateCamino(updatedCamino)
-                targetCaminoId = match.id
-            } else if (match != null) {
-                // User declined overwrite, skip
-                continue
-            } else {
-                // Create new with first letter capitalized, preserving profile
-                val capTitle = capitalizeFirst(parsed.camino.title)
-                val newCamino = parsed.camino.copy(id = 0, title = capTitle)
-                targetCaminoId = repository.insertCamino(newCamino)
-            }
 
-            // Insert stages & accommodations
-            for ((index, stage) in parsed.stages.withIndex()) {
-                val newStage = stage.copy(id = 0, caminoId = targetCaminoId)
-                val newStageId = repository.insertStage(newStage)
-
-                val accommodations = parsed.accommodationsByStageIndex[index] ?: emptyList()
-                for (acc in accommodations) {
-                    val newAcc = acc.copy(id = 0, stageId = newStageId)
-                    repository.insertAccommodation(newAcc)
+                val targetCaminoId: Long
+                if (match != null && overwrittenCaminoIds.contains(match.id)) {
+                    // Overwrite existing in the same profile
+                    val oldStages = repository.getStagesForCaminoOnce(match.id)
+                    for (oldStage in oldStages) {
+                        repository.deleteStage(oldStage)
+                    }
+                    val updatedCamino = parsed.camino.copy(id = match.id, isTravelGuide = match.isTravelGuide)
+                    repository.updateCamino(updatedCamino)
+                    targetCaminoId = match.id
+                } else if (match != null) {
+                    // User declined overwrite, skip
+                    continue
+                } else {
+                    // Create new with first letter capitalized, preserving profile
+                    val capTitle = capitalizeFirst(parsed.camino.title)
+                    val newCamino = parsed.camino.copy(id = 0, title = capTitle)
+                    targetCaminoId = repository.insertCamino(newCamino)
                 }
+
+                // Insert stages & accommodations
+                for ((index, stage) in parsed.stages.withIndex()) {
+                    val newStage = stage.copy(id = 0, caminoId = targetCaminoId)
+                    val newStageId = repository.insertStage(newStage)
+
+                    val accommodations = parsed.accommodationsByStageIndex[index] ?: emptyList()
+                    for (acc in accommodations) {
+                        val newAcc = acc.copy(id = 0, stageId = newStageId)
+                        repository.insertAccommodation(newAcc)
+                    }
+                }
+                importedCount++
             }
-            importedCount++
+            importedCount
         }
-        importedCount
     }
 
     private fun serializeCamino(
@@ -542,6 +652,10 @@ object BackupManager {
             stageObj.put("attachedFilesJson", stage.attachedFilesJson)
             stageObj.put("agendaJson", stage.agendaJson)
             stageObj.put("gpxTrackJson", stage.gpxTrackJson ?: "")
+            stageObj.put("spentAmount", stage.spentAmount)
+            stageObj.put("expensePdfUri", stage.expensePdfUri ?: "")
+            stageObj.put("expensePdfName", stage.expensePdfName ?: "")
+            stageObj.put("expensePdfsJson", stage.expensePdfsJson)
 
             val accArray = JSONArray()
             val accommodations = accMap[stage.id] ?: emptyList()

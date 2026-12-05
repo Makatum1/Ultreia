@@ -129,6 +129,37 @@ fun StageDetailScreen(
         viewModel.resolveStageDate(stage)
     }
 
+    val pendingGpxReplacement by viewModel.pendingGpxReplacement.collectAsStateWithLifecycle()
+
+    if (pendingGpxReplacement != null) {
+        val pending = pendingGpxReplacement!!
+        AlertDialog(
+            onDismissRequest = { viewModel.dismissPendingGpxReplacement() },
+            title = {
+                Text("¿Sustituir GPX actual?", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Text(
+                    "Esta etapa ya tiene un track GPX guardado. El nuevo archivo GPX es válido (${String.format(java.util.Locale.US, "%.1f", pending.distanceKm)} km, +${pending.gainM} m / -${pending.lossM} m). ¿Deseas reemplazar el anterior?",
+                    style = MaterialTheme.typography.bodySmall
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = { viewModel.confirmPendingGpxReplacement() },
+                    colors = ButtonDefaults.buttonColors(containerColor = CaminoBlue)
+                ) {
+                    Text("Sustituir GPX")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { viewModel.dismissPendingGpxReplacement() }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
     // GPX file picker
     val gpxFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -138,7 +169,7 @@ fun StageDetailScreen(
                 val inputStream = context.contentResolver.openInputStream(uri)
                 val content = inputStream?.bufferedReader()?.use { it.readText() }
                 if (!content.isNullOrBlank()) {
-                    viewModel.importGpxToStage(stage.id, content, markAsCompleted = false)
+                    viewModel.validateAndImportGpxToStage(stage.id, content, markAsCompleted = false)
                 }
             } catch (e: Exception) {
                 Toast.makeText(context, "Error al leer archivo GPX: ${e.message}", Toast.LENGTH_SHORT).show()
@@ -994,8 +1025,34 @@ fun AccommodationCard(
                     color = CaminoBlue
                 )
 
+                var showDeleteAccConfirm by remember { mutableStateOf(false) }
+
+                if (showDeleteAccConfirm) {
+                    AlertDialog(
+                        onDismissRequest = { showDeleteAccConfirm = false },
+                        title = { Text("¿Eliminar alojamiento?", fontWeight = FontWeight.Bold) },
+                        text = { Text("¿Seguro que quieres eliminar \"${acc.name}\"?") },
+                        confirmButton = {
+                            Button(
+                                onClick = {
+                                    viewModel.deleteAccommodation(acc)
+                                    showDeleteAccConfirm = false
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                            ) {
+                                Text("Eliminar")
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { showDeleteAccConfirm = false }) {
+                                Text("Cancelar")
+                            }
+                        }
+                    )
+                }
+
                 IconButton(
-                    onClick = { viewModel.deleteAccommodation(acc) },
+                    onClick = { showDeleteAccConfirm = true },
                     modifier = Modifier.size(28.dp)
                 ) {
                     Icon(Icons.Default.DeleteOutline, contentDescription = "Eliminar", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
@@ -1934,9 +1991,36 @@ fun StageExpenseSection(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
+                                var expensePdfToDelete by remember { mutableStateOf<AttachedFile?>(null) }
+
+                                if (expensePdfToDelete != null) {
+                                    val targetPdf = expensePdfToDelete!!
+                                    AlertDialog(
+                                        onDismissRequest = { expensePdfToDelete = null },
+                                        title = { Text("¿Eliminar PDF de gastos?", fontWeight = FontWeight.Bold) },
+                                        text = { Text("¿Seguro que quieres eliminar \"${targetPdf.name}\"?") },
+                                        confirmButton = {
+                                            Button(
+                                                onClick = {
+                                                    viewModel.removeStageExpensePdf(stage.id, targetPdf.id)
+                                                    expensePdfToDelete = null
+                                                },
+                                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                                            ) {
+                                                Text("Eliminar")
+                                            }
+                                        },
+                                        dismissButton = {
+                                            TextButton(onClick = { expensePdfToDelete = null }) {
+                                                Text("Cancelar")
+                                            }
+                                        }
+                                    )
+                                }
+
                                 IconButton(
                                     onClick = {
-                                        viewModel.removeStageExpensePdf(stage.id, pdfDoc.id)
+                                        expensePdfToDelete = pdfDoc
                                     },
                                     modifier = Modifier.size(28.dp)
                                 ) {
