@@ -13,6 +13,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedInputStream
+import java.io.InputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.text.Normalizer
@@ -291,20 +292,38 @@ object BackupManager {
                 ZipInputStream(bufferedStream).use { zis ->
                     var entry: ZipEntry? = zis.nextEntry
                     while (entry != null) {
-                        if (!entry.isDirectory && entry.name.endsWith(".json", ignoreCase = true)) {
-                            return@withContext zis.bufferedReader(Charsets.UTF_8).readText()
+                        val name = entry.name
+                        val isSafeEntry = !name.contains("..") && !name.startsWith("/") && !name.startsWith("\\")
+                        if (!entry.isDirectory && isSafeEntry && name.endsWith(".json", ignoreCase = true)) {
+                            return@withContext readStreamLimited(zis)
                         }
                         entry = zis.nextEntry
                     }
                 }
                 null
             } else {
-                bufferedStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+                readStreamLimited(bufferedStream)
             }
         } catch (e: Exception) {
             e.printStackTrace()
             null
         }
+    }
+
+    private fun readStreamLimited(input: InputStream, maxBytes: Long = 100L * 1024L * 1024L): String? {
+        val baos = java.io.ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        var total = 0L
+        while (true) {
+            val read = input.read(buffer)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                return null
+            }
+            baos.write(buffer, 0, read)
+        }
+        return baos.toString(Charsets.UTF_8.name())
     }
 
     /**

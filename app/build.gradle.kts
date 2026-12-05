@@ -14,6 +14,12 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
+  val localProps = Properties()
+  val localPropsFile = rootProject.file("local.properties")
+  if (localPropsFile.exists()) {
+    localPropsFile.inputStream().use { localProps.load(it) }
+  }
+
   defaultConfig {
     applicationId = "com.aistudio.caminosantiago.hikrgp"
     minSdk = 24
@@ -23,11 +29,6 @@ android {
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-    val localProps = Properties()
-    val localPropsFile = rootProject.file("local.properties")
-    if (localPropsFile.exists()) {
-      localPropsFile.inputStream().use { localProps.load(it) }
-    }
     val groqApiKey = (localProps.getProperty("GROQ_API_KEY") ?: System.getenv("GROQ_API_KEY") ?: "")
       .trim()
       .replace("\"", "\\\"")
@@ -39,17 +40,30 @@ android {
   signingConfigs {
     create("release") {
       val keystorePath = project.findProperty("RELEASE_KEYSTORE_PATH") as String?
+        ?: localProps.getProperty("RELEASE_KEYSTORE_PATH")
         ?: System.getenv("KEYSTORE_PATH")
-        ?: "C:/Users/perez/Desktop/basura/Aplicaciones/keystore/travelcash"
-      storeFile = file(keystorePath)
-      storePassword = project.findProperty("RELEASE_KEYSTORE_PASSWORD") as String?
+      val keystorePassword = project.findProperty("RELEASE_KEYSTORE_PASSWORD") as String?
+        ?: localProps.getProperty("RELEASE_KEYSTORE_PASSWORD")
         ?: System.getenv("STORE_PASSWORD")
-        ?: "Caminocash26"
-      keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String?
-        ?: "travelcash"
-      keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String?
+      val releaseAlias = project.findProperty("RELEASE_KEY_ALIAS") as String?
+        ?: localProps.getProperty("RELEASE_KEY_ALIAS")
+        ?: System.getenv("KEY_ALIAS")
+      val releaseKeyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String?
+        ?: localProps.getProperty("RELEASE_KEY_PASSWORD")
         ?: System.getenv("KEY_PASSWORD")
-        ?: "Caminocash26"
+
+      if (!keystorePath.isNullOrBlank()) {
+        storeFile = file(keystorePath)
+      }
+      if (!keystorePassword.isNullOrBlank()) {
+        storePassword = keystorePassword
+      }
+      if (!releaseAlias.isNullOrBlank()) {
+        keyAlias = releaseAlias
+      }
+      if (!releaseKeyPassword.isNullOrBlank()) {
+        keyPassword = releaseKeyPassword
+      }
     }
     create("debugConfig") {
       storeFile = file("${rootDir}/debug.keystore")
