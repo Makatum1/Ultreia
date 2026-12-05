@@ -788,6 +788,7 @@ fun SettingsScreen(
     val cloudBackups by viewModel.cloudBackups.collectAsStateWithLifecycle()
     val showCloudBackupPicker by viewModel.showCloudBackupPicker.collectAsStateWithLifecycle()
     val hasGroqApiKeyConfigured by viewModel.hasGroqApiKeyConfigured.collectAsStateWithLifecycle()
+    val hasGeoapifyApiKeyConfigured by viewModel.hasGeoapifyApiKeyConfigured.collectAsStateWithLifecycle()
 
     var isLanguageExpanded by remember { mutableStateOf(false) }
     var isExportImportExpanded by remember { mutableStateOf(false) }
@@ -795,6 +796,7 @@ fun SettingsScreen(
     var showGlobalExportDialog by remember { mutableStateOf(false) }
     var showGlobalImportDialog by remember { mutableStateOf(false) }
     var showGroqApiKeyDialog by remember { mutableStateOf(false) }
+    var showGeoapifyApiKeyDialog by remember { mutableStateOf(false) }
 
     // File picker launcher for ZIP and JSON import
     val importFileLauncher = rememberLauncherForActivityResult(
@@ -1093,6 +1095,46 @@ fun SettingsScreen(
                                     "Configurada y cifrada en este dispositivo"
                                 } else {
                                     "Sin configurar (toca para introducirla una vez)"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null, tint = CaminoBlue)
+                }
+            }
+        }
+
+        // Sección: Búsqueda de lugares con Geoapify (Clave opcional cifrada)
+        item {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { showGeoapifyApiKeyDialog = true },
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.TravelExplore, contentDescription = null, tint = CaminoBlue)
+                        Column {
+                            Text("Clave API de Geoapify (Lugares)", fontWeight = FontWeight.Bold)
+                            Text(
+                                text = if (hasGeoapifyApiKeyConfigured) {
+                                    "Configurada y cifrada (búsqueda avanzada activa)"
+                                } else {
+                                    "Opcional: mejora búsqueda de pueblos y erratas"
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1453,6 +1495,79 @@ fun SettingsScreen(
                         }
                     }
                     TextButton(onClick = { showGroqApiKeyDialog = false }) {
+                        Text(viewModel.string("cancel"))
+                    }
+                }
+            }
+        )
+    }
+
+    if (showGeoapifyApiKeyDialog) {
+        var geoKeyInput by remember { mutableStateOf("") }
+        var geoKeyVisible by remember { mutableStateOf(false) }
+
+        AlertDialog(
+            onDismissRequest = { showGeoapifyApiKeyDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.TravelExplore, contentDescription = null, tint = CaminoBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Clave API de Geoapify", fontWeight = FontWeight.Bold, color = CaminoBlue)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Introduce tu clave gratuita de Geoapify (geoapify.com) para buscar pueblos y lugares con tolerancia a tildes, orden cambiado, erratas e idiomas. Se guarda cifrada con Android Keystore.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = geoKeyInput,
+                        onValueChange = { geoKeyInput = it },
+                        label = { Text("Clave API de Geoapify") },
+                        singleLine = true,
+                        visualTransformation = if (geoKeyVisible) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { geoKeyVisible = !geoKeyVisible }) {
+                                Icon(
+                                    imageVector = if (geoKeyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (geoKeyVisible) "Ocultar" else "Mostrar"
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveGeoapifyApiKey(geoKeyInput)
+                        showGeoapifyApiKeyDialog = false
+                    },
+                    enabled = geoKeyInput.trim().isNotBlank()
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (hasGeoapifyApiKeyConfigured) {
+                        TextButton(
+                            onClick = {
+                                viewModel.saveGeoapifyApiKey("")
+                                showGeoapifyApiKeyDialog = false
+                            }
+                        ) {
+                            Text("Borrar", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    TextButton(onClick = { showGeoapifyApiKeyDialog = false }) {
                         Text(viewModel.string("cancel"))
                     }
                 }

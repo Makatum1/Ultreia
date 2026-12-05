@@ -516,23 +516,92 @@ object TownCoordinates {
 
     val geocodedCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Double, Double>>()
 
+    private fun normalizeSearchText(text: String): String {
+        val decomposed = java.text.Normalizer.normalize(text.trim().lowercase(), java.text.Normalizer.Form.NFD)
+        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(Regex("[^a-z0-9\\s]"), " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+    }
+
+    private fun levenshtein(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        val dp = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            var prev = i - 1
+            dp[0] = i
+            for (j in 1..b.length) {
+                val temp = dp[j]
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                dp[j] = minOf(dp[j] + 1, dp[j - 1] + 1, prev + cost)
+                prev = temp
+            }
+        }
+        return dp[b.length]
+    }
+
     fun searchTowns(query: String, context: Context? = null): List<String> {
-        val q = query.trim().lowercase()
-        if (q.length < 2) return emptyList()
+        val qNorm = normalizeSearchText(query)
+        if (qNorm.length < 2) return emptyList()
 
         val results = mutableListOf<String>()
         val seen = mutableSetOf<String>()
 
-        for (k in COORDINATES.keys) {
-            if (k.contains(q)) {
-                val formatted = k.split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-                if (seen.add(formatted.lowercase())) {
-                    results.add(formatted)
-                    if (results.size >= 8) break
+        // 1. Búsqueda prioritaria con Geoapify (si el usuario ha configurado su clave en Ajustes)
+        if (context != null) {
+            val geoKey = com.example.data.ai.AiSecurityManager.getGeoapifyApiKey(context)
+            if (!geoKey.isNullOrBlank()) {
+                val lang = Locale.getDefault().language.ifBlank { "es" }
+                val geoResults = com.example.data.geo.GeoapifyGeocodingService.searchAutocomplete(
+                    query = query,
+                    apiKey = geoKey,
+                    lang = lang,
+                    limit = 8
+                )
+                for (place in geoResults) {
+                    val normLabel = normalizeSearchText(place.displayName)
+                    if (seen.add(normLabel)) {
+                        results.add(place.displayName)
+                        geocodedCache.putIfAbsent(normLabel, Pair(place.lat, place.lon))
+                        geocodedCache.putIfAbsent(place.displayName.lowercase(), Pair(place.lat, place.lon))
+                    }
                 }
             }
         }
 
+        // 2. Búsqueda local tolerante a tildes, orden cambiado y erratas sobre el diccionario del Camino
+        val queryTokens = qNorm.split(" ").filter { it.isNotBlank() }
+        val scoredLocal = mutableListOf<Pair<Int, String>>()
+        for (k in COORDINATES.keys) {
+            val kNorm = normalizeSearchText(k)
+            val kTokens = kNorm.split(" ").filter { it.isNotBlank() }
+            val allTokensMatch = queryTokens.all { qt ->
+                kTokens.any { kt ->
+                    kt.contains(qt) ||
+                        (qt.length >= 4 && levenshtein(qt, kt) <= 1) ||
+                        (qt.length >= 7 && levenshtein(qt, kt) <= 2)
+                }
+            }
+            if (kNorm.contains(qNorm) || allTokensMatch) {
+                val score = when {
+                    kNorm.startsWith(qNorm) -> 0
+                    kNorm.contains(qNorm) -> 1
+                    else -> 2
+                }
+                val formatted = k.split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+                scoredLocal.add(score to formatted)
+            }
+        }
+        for ((_, formatted) in scoredLocal.sortedBy { it.first }) {
+            if (results.size >= 8) break
+            if (seen.add(normalizeSearchText(formatted))) {
+                results.add(formatted)
+            }
+        }
+
+        // 3. Respaldo con Android Geocoder si aún hay pocos resultados
         if (context != null && results.size < 5) {
             try {
                 if (android.location.Geocoder.isPresent()) {
@@ -551,10 +620,11 @@ object TownCoordinates {
                                 } else {
                                     name
                                 }
-                                if (seen.add(fullName.lowercase())) {
+                                if (seen.add(normalizeSearchText(fullName))) {
                                     results.add(fullName)
-                                    geocodedCache[name.lowercase()] = Pair(addr.latitude, addr.longitude)
-                                    geocodedCache[fullName.lowercase()] = Pair(addr.latitude, addr.longitude)
+                                    geocodedCache.putIfAbsent(name.lowercase(), Pair(addr.latitude, addr.longitude))
+                                    geocodedCache.putIfAbsent(fullName.lowercase(), Pair(addr.latitude, addr.longitude))
+                                    geocodedCache.putIfAbsent(normalizeSearchText(fullName), Pair(addr.latitude, addr.longitude))
                                 }
                             }
                         }
@@ -563,16 +633,16 @@ object TownCoordinates {
             } catch (_: Exception) {}
         }
 
-        return results
+        return results.take(8)
     }
 
     fun findCoordinates(name: String, context: Context? = null): Pair<Double, Double>? {
-        val clean = name.trim().lowercase()
-            .replace(Regex("[^a-záéíóúñü0-9\\s]"), "")
+        val clean = normalizeSearchText(name)
         if (clean.isBlank()) return null
         if (COORDINATES.containsKey(clean)) return COORDINATES[clean]
         for ((k, v) in COORDINATES) {
-            if (clean == k || clean.contains(k) || k.contains(clean)) return v
+            val kNorm = normalizeSearchText(k)
+            if (clean == kNorm || clean.contains(kNorm) || kNorm.contains(clean)) return v
         }
         if (geocodedCache.containsKey(clean)) return geocodedCache[clean]
         if (geocodedCache.containsKey(name.trim().lowercase())) return geocodedCache[name.trim().lowercase()]

@@ -53,12 +53,13 @@ Distancia: [KM] km
 
 Desniveles: +[DESNIVEL_POSITIVO] m / -[DESNIVEL_NEGATIVO] m
 
-INSTRUCCIÓN DE BÚSQUEDA:
-Utiliza la herramienta de búsqueda web y consulta prioritariamente foros de peregrinos y bases de datos especializadas del Camino de Santiago, como Gronze, el foro de Eroski Consumer, el foro internacional del Camino (Ivar Rekve) y la comunidad de Reddit r/CaminoDeSantiago.
+INSTRUCCIÓN DE BÚSQUEDA Y HONESTIDAD DE FUENTES:
+Si en el mensaje del usuario se incluyen resultados web en tiempo real, utilízalos prioritariamente para enriquecer los datos.
+REGLA ESTRICTA DE HONESTIDAD: NUNCA afirmes ni des a entender que has consultado fuentes externas (como Gronze, Eroski Consumer, Ivar Rekve, Reddit o Wikiloc) si no se te han proporcionado fragmentos reales de ellas en este mensaje. Si falta algún dato de distancia o desnivel y no aparece en los fragmentos recibidos, no inventes cifras ni digas que las consultaste en Wikiloc o en foros.
 Asegúrate de ceñirte estrictamente al trazado y variantes del camino indicado ([CAMINO]), evitando mezclar información de otros Caminos que pasen por las mismas localidades.
 [BLOQUE_UBICACION]
 [BLOQUE_ALOJAMIENTOS]
-IMPORTANTE: Si observas que los datos de distancia o desniveles son 0 o faltan, busca la etapa [ORIGEN] - [DESTINO] del [CAMINO] (o entre las localidades identificadas del Camino de Santiago) en Wikiloc u otras plataformas para obtener los datos reales y utilizarlos como referencia en tu redacción. Busca experiencias reales, consejos actualizados y recomendaciones de otros peregrinos.
+Busca ofrecer experiencias reales, consejos útiles y recomendaciones prácticas para peregrinos basándote exclusivamente en los datos de la etapa y el contexto recibido.
 
 REDACTA UN TEXTO ESTRUCTURADO CON LOS SIGUIENTES APARTADOS:
 
@@ -151,12 +152,12 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
             .replace("[DESNIVEL_POSITIVO]", stage.elevationGainM.toString())
             .replace("[DESNIVEL_NEGATIVO]", stage.elevationLossM.toString())
 
-        val webContext = fetchWebSearchContext(caminoName, origin, destination)
+        val authorizedContext = fetchAuthorizedStageContext(caminoName, origin, destination)
         val userPrompt = buildString {
             append("Genera la guía completa de la etapa de $origin a $destination del $caminoName siguiendo las instrucciones.")
-            if (webContext.isNotBlank()) {
-                append("\n\nResultados de búsqueda web en tiempo real para apoyar tu redacción:\n")
-                append(webContext)
+            if (authorizedContext.isNotBlank()) {
+                append("\n\nInformación verificada de Wikipedia y OpenStreetMap para apoyar tu redacción:\n")
+                append(authorizedContext)
             }
         }
 
@@ -183,36 +184,73 @@ Redacta el texto como una guía profesional para un peregrino, en tono cercano y
         lastFailure ?: Result.failure(IllegalStateException("No se pudo obtener respuesta de Groq"))
     }
 
-    private fun fetchWebSearchContext(caminoName: String, origin: String, destination: String): String {
+    private const val APP_USER_AGENT = "UltreiaApp/1.0 (https://github.com/Makatum1/Ultreia)"
+
+    private fun fetchAuthorizedStageContext(caminoName: String, origin: String, destination: String): String {
+        val parts = mutableListOf<String>()
+        fetchNominatimLocality(origin)?.let { parts.add("- Ubicación origen (OpenStreetMap): $it") }
+        fetchNominatimLocality(destination)?.let { parts.add("- Ubicación destino (OpenStreetMap): $it") }
+        fetchWikipediaSummary(origin)?.let { parts.add("- Wikipedia ($origin): $it") }
+        fetchWikipediaSummary(destination)?.let { parts.add("- Wikipedia ($destination): $it") }
+        if (caminoName.isNotBlank() && !caminoName.equals("Camino de Santiago", ignoreCase = true)) {
+            fetchWikipediaSummary(caminoName)?.let { parts.add("- Wikipedia ($caminoName): $it") }
+        }
+        return parts.joinToString("\n")
+    }
+
+    private fun fetchNominatimLocality(place: String): String? {
+        if (place.isBlank() || place.contains("sin especificar", ignoreCase = true)) return null
         return try {
-            val query = URLEncoder.encode("$caminoName $origin $destination Gronze Wikiloc", "UTF-8")
+            val q = URLEncoder.encode(place, "UTF-8")
             val req = Request.Builder()
-                .url("https://html.duckduckgo.com/html/?q=$query")
-                .header("User-Agent", "Mozilla/5.0 (Android; Mobile)")
+                .url("https://nominatim.openstreetmap.org/search?q=$q&format=jsonv2&limit=1&accept-language=es")
+                .header("User-Agent", APP_USER_AGENT)
                 .get()
                 .build()
             searchClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return ""
-                val html = resp.body?.string().orEmpty()
-                val snippetRegex = Regex("class=\"result__snippet\"[^>]*>(.*?)</a>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
-                val tagRegex = Regex("<[^>]+>")
-                val snippets = snippetRegex.findAll(html)
-                    .map { match ->
-                        match.groupValues[1]
-                            .replace(tagRegex, " ")
-                            .replace("&amp;", "&")
-                            .replace("&quot;", "\"")
-                            .replace("&#39;", "'")
-                            .replace(Regex("\\s+"), " ")
-                            .trim()
-                    }
-                    .filter { it.length > 20 }
-                    .take(5)
-                    .toList()
-                snippets.joinToString("\n- ", prefix = if (snippets.isNotEmpty()) "- " else "")
+                if (!resp.isSuccessful) return null
+                val arr = JSONArray(resp.body?.string().orEmpty())
+                if (arr.length() == 0) return null
+                val obj = arr.getJSONObject(0)
+                obj.optString("display_name").take(140).takeIf { it.isNotBlank() }
             }
         } catch (_: Exception) {
-            ""
+            null
+        }
+    }
+
+    private fun fetchWikipediaSummary(topic: String): String? {
+        if (topic.isBlank() || topic.contains("sin especificar", ignoreCase = true)) return null
+        return try {
+            val encodedTopic = URLEncoder.encode(topic.trim(), "UTF-8")
+            val searchReq = Request.Builder()
+                .url("https://es.wikipedia.org/w/api.php?action=query&list=search&srsearch=$encodedTopic&srlimit=1&format=json")
+                .header("User-Agent", APP_USER_AGENT)
+                .get()
+                .build()
+            var pageTitle: String? = null
+            searchClient.newCall(searchReq).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val queryObj = JSONObject(resp.body?.string().orEmpty()).optJSONObject("query")
+                val hits = queryObj?.optJSONArray("search")
+                if (hits != null && hits.length() > 0) {
+                    pageTitle = hits.getJSONObject(0).optString("title").takeIf { it.isNotBlank() }
+                }
+            }
+            val title = pageTitle ?: return null
+            val slug = URLEncoder.encode(title.replace(" ", "_"), "UTF-8")
+            val summaryReq = Request.Builder()
+                .url("https://es.wikipedia.org/api/rest_v1/page/summary/$slug")
+                .header("User-Agent", APP_USER_AGENT)
+                .get()
+                .build()
+            searchClient.newCall(summaryReq).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val extract = JSONObject(resp.body?.string().orEmpty()).optString("extract").trim()
+                extract.take(360).takeIf { it.isNotBlank() }
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 

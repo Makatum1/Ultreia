@@ -803,10 +803,27 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
     )
     val hasGroqApiKeyConfigured: StateFlow<Boolean> = _hasGroqApiKeyConfigured.asStateFlow()
 
+    private val _hasGeoapifyApiKeyConfigured = MutableStateFlow(
+        com.example.data.ai.AiSecurityManager.hasGeoapifyApiKey(application.applicationContext)
+    )
+    val hasGeoapifyApiKeyConfigured: StateFlow<Boolean> = _hasGeoapifyApiKeyConfigured.asStateFlow()
+
     fun refreshAiStatus() {
         val ctx = getApplication<Application>().applicationContext
         _remainingLimitedAiUses.value = com.example.data.ai.AiSecurityManager.getRemainingLimitedUses(ctx)
         _hasGroqApiKeyConfigured.value = com.example.data.ai.AiSecurityManager.hasGroqApiKey(ctx)
+        _hasGeoapifyApiKeyConfigured.value = com.example.data.ai.AiSecurityManager.hasGeoapifyApiKey(ctx)
+    }
+
+    fun saveGeoapifyApiKey(rawKey: String) {
+        val ctx = getApplication<Application>().applicationContext
+        val ok = com.example.data.ai.AiSecurityManager.saveGeoapifyApiKey(ctx, rawKey)
+        _hasGeoapifyApiKeyConfigured.value = com.example.data.ai.AiSecurityManager.hasGeoapifyApiKey(ctx)
+        _userMessage.value = when {
+            !ok -> "No se pudo cifrar la clave de Geoapify en este dispositivo."
+            rawKey.trim().isBlank() -> "Clave de Geoapify eliminada."
+            else -> "Clave de Geoapify guardada de forma segura."
+        }
     }
 
     fun saveGroqApiKey(rawKey: String) {
@@ -2230,39 +2247,18 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     /**
-     * Asegura que el archivo GPX del Camino Inglés por Trazado Antiguo (Wikiloc ID: 128031925)
-     * esté disponible en Archivos y Documentos del Camino.
+     * En la Fase 4 se deja de generar y añadir automáticamente el GPX del Camino Inglés.
+     * No se borran ni modifican GPX o adjuntos ya presentes en el dispositivo.
      */
     fun checkAndAttachCaminoInglesGpx(camino: CaminoEntity) {
-        if (camino.title.contains("Inglés", ignoreCase = true) || camino.title.contains("Ingles", ignoreCase = true)) {
-            val list = parseAttachedFiles(camino.attachedFilesJson)
-            if (list.none { it.name == com.example.data.gpx.CaminoInglesGpxProvider.FILE_NAME || it.id == "wikiloc_camino_ingles_128031925" }) {
-                viewModelScope.launch {
-                    val attached = com.example.data.gpx.CaminoInglesGpxProvider.createAttachedFile(getApplication())
-                    val updatedList = list.toMutableList().apply { add(0, attached) }
-                    val updatedJson = serializeAttachedFiles(updatedList)
-                    repository.updateCamino(camino.copy(attachedFilesJson = updatedJson))
-                }
-            }
-        }
+        // Intencionalmente sin acción: respetar archivos ya guardados y no auto-generar GPX.
     }
 
     /**
-     * Asegura que el archivo GPX del Camino Inglés por Trazado Antiguo (Wikiloc ID: 128031925)
-     * esté disponible en Archivos y Documentos de las etapas del Camino Inglés.
+     * En la Fase 4 se deja de generar y añadir automáticamente el GPX en etapas del Camino Inglés.
+     * No se borran ni modifican GPX o adjuntos ya presentes en el dispositivo.
      */
     fun checkAndAttachStageCaminoInglesGpx(stage: StageEntity, camino: CaminoEntity?) {
-        val isCaminoIngles = camino?.title?.let { it.contains("Inglés", ignoreCase = true) || it.contains("Ingles", ignoreCase = true) } == true
-        if (isCaminoIngles) {
-            val list = parseAttachedFiles(stage.attachedFilesJson)
-            if (list.none { it.name == com.example.data.gpx.CaminoInglesGpxProvider.FILE_NAME || it.id == "wikiloc_camino_ingles_128031925" }) {
-                viewModelScope.launch {
-                    val attached = com.example.data.gpx.CaminoInglesGpxProvider.createAttachedFile(getApplication())
-                    val updatedList = list.toMutableList().apply { add(0, attached) }
-                    val updatedJson = serializeAttachedFiles(updatedList)
-                    repository.updateStage(stage.copy(attachedFilesJson = updatedJson))
-                }
-            }
-        }
+        // Intencionalmente sin acción: respetar archivos ya guardados y no auto-generar GPX.
     }
 }

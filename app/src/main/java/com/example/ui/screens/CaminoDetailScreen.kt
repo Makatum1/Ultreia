@@ -1403,7 +1403,9 @@ fun AttachedFilesSection(
                                     modifier = Modifier.weight(1f)
                                 ) {
                                     Icon(
-                                        imageVector = if (file.name.endsWith(".pdf", ignoreCase = true))
+                                        imageVector = if (file.uri.startsWith("https://", ignoreCase = true) || file.mimeType == "text/uri-list")
+                                            Icons.Default.Link
+                                        else if (file.name.endsWith(".pdf", ignoreCase = true))
                                             Icons.Default.PictureAsPdf
                                         else if (file.name.endsWith(".gpx", ignoreCase = true))
                                             Icons.Default.Route

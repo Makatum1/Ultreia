@@ -62,22 +62,17 @@ object SampleData {
         val locRoute = PredefinedRoutesData.getLocalizedRouteInfo(routeInfo, languageMode)
         val isCaminoIngles = routeInfo.title.contains("Inglés", ignoreCase = true) || routeInfo.title.contains("Ingles", ignoreCase = true)
         val initialAttachedFilesJson = if (isCaminoIngles) {
-            try {
-                val attached = com.example.data.gpx.CaminoInglesGpxProvider.createAttachedFile(repository.context)
-                org.json.JSONArray().apply {
-                    val obj = org.json.JSONObject().apply {
-                        put("id", attached.id)
-                        put("name", attached.name)
-                        put("uri", attached.uri)
-                        put("mimeType", attached.mimeType)
-                        put("sizeBytes", attached.sizeBytes)
-                        put("addedAt", attached.addedAt)
-                    }
-                    put(obj)
-                }.toString()
-            } catch (_: Exception) {
-                "[]"
-            }
+            org.json.JSONArray().apply {
+                val obj = org.json.JSONObject().apply {
+                    put("id", "wikiloc_camino_ingles_128031925")
+                    put("name", "Wikiloc: Camino Inglés (Trazado Antiguo)")
+                    put("uri", com.example.data.gpx.CaminoInglesGpxProvider.WIKILOC_URL)
+                    put("mimeType", "text/uri-list")
+                    put("sizeBytes", 0L)
+                    put("addedAt", System.currentTimeMillis())
+                }
+                put(obj)
+            }.toString()
         } else {
             "[]"
         }
