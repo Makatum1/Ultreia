@@ -5,11 +5,9 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
-import android.location.LocationManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -47,6 +46,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import coil.compose.AsyncImage
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.CaminoViewModel
 import com.example.R
@@ -58,17 +60,12 @@ import com.example.data.pdf.PdfExporter
 import com.example.ui.settings.LanguageMode
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
-import org.osmdroid.config.Configuration
-import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
-import org.osmdroid.tileprovider.tilesource.TileSourceFactory
-import org.osmdroid.util.BoundingBox
-import org.osmdroid.util.GeoPoint
-import org.osmdroid.util.MapTileIndex
-import org.osmdroid.views.MapView
-import org.osmdroid.views.overlay.Marker
-import org.osmdroid.views.overlay.Polyline
-import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
-import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
+import org.maplibre.android.MapLibre
+import org.maplibre.android.camera.CameraUpdateFactory
+import org.maplibre.android.geometry.LatLng
+import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapView
+import org.maplibre.android.maps.Style
 import java.util.Locale
 
 val STAGE_COLORS = listOf(
@@ -717,37 +714,7 @@ object TownCoordinates {
 /**
  * Capas de mapa disponibles mediante OnlineTileSourceBase
  */
-enum class MapLayerType(val label: String, val iconDescription: String) {
-    ROADMAP("Callejero", "Mapa Callejero de Google"),
-    HYBRID("Satélite", "Satélite con etiquetas de Google"),
-    TERRAIN("Relieve", "Relieve y Terreno de Google"),
-    OSM("OpenStreetMap", "OpenStreetMap estándar")
-}
-
-class GoogleMapsTileSource(
-    name: String,
-    lyrs: String,
-    lang: String = Locale.getDefault().language
-) : OnlineTileSourceBase(
-    name,
-    0,
-    20,
-    256,
-    ".png",
-    arrayOf(
-        "https://mt0.google.com/vt/lyrs=$lyrs&hl=$lang&",
-        "https://mt1.google.com/vt/lyrs=$lyrs&hl=$lang&",
-        "https://mt2.google.com/vt/lyrs=$lyrs&hl=$lang&",
-        "https://mt3.google.com/vt/lyrs=$lyrs&hl=$lang&"
-    )
-) {
-    override fun getTileURLString(pMapTileIndex: Long): String {
-        val zoom = MapTileIndex.getZoom(pMapTileIndex)
-        val x = MapTileIndex.getX(pMapTileIndex)
-        val y = MapTileIndex.getY(pMapTileIndex)
-        return "${baseUrl}x=$x&y=$y&z=$zoom"
-    }
-}
+// MapLayerType ahora se define en MapLibreMapHelper.kt
 
 /**
  * Generador de marcadores personalizados (chinchetas con color y número de etapa)
@@ -870,11 +837,10 @@ fun InteractiveMapScreen(
 
     fun tr(key: String, fallback: String): String = viewModel?.string(key) ?: fallback
 
-    // Inicializar configuración de OSMDroid con User-Agent seguro
-    LaunchedEffect(Unit) {
-        Configuration.getInstance().load(context, context.getSharedPreferences("${context.packageName}_osmdroid", Context.MODE_PRIVATE))
-        Configuration.getInstance().userAgentValue = context.packageName
-    }
+    // Inicializar MapLibre una vez por composición
+    remember(context) { MapLibre.getInstance(context) }
+    val isDarkTheme = isSystemInDarkTheme()
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     // Etapas ordenadas
     val sortedStages = remember(stages) {
@@ -895,9 +861,10 @@ fun InteractiveMapScreen(
     var showLayersMenu by remember { mutableStateOf(false) }
     var currentLayer by remember { mutableStateOf(MapLayerType.ROADMAP) }
 
-    // Referencia al MapView y Overlay de ubicación
+    // Referencia al MapView, MapLibreMap y Style activos
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
-    var locationOverlayRef by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
+    var mapLibreMapRef by remember { mutableStateOf<MapLibreMap?>(null) }
+    var currentStyleRef by remember { mutableStateOf<Style?>(null) }
 
     // Launcher de permisos de ubicación
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -906,8 +873,12 @@ fun InteractiveMapScreen(
         val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            locationOverlayRef?.enableMyLocation()
-            centerMapOnUser(context, mapViewRef, locationOverlayRef)
+            val map = mapLibreMapRef
+            val style = currentStyleRef
+            if (map != null && style != null) {
+                enableMapLibreLocation(context, map, style)
+            }
+            centerMapLibreOnUser(context, map)
         } else {
             Toast.makeText(context, "Permiso de ubicación denegado", Toast.LENGTH_SHORT).show()
         }
@@ -930,51 +901,20 @@ fun InteractiveMapScreen(
         String.format(Locale.US, "%.1f", completedKm)
     }
 
-    // Efecto para actualizar overlays del mapa cuando cambian las etapas seleccionadas, capas o modo de filtro
-    LaunchedEffect(selectedStageIds, sortedStages, allStages, allCaminos, mapViewRef, currentLayer, mapScopeMode, isTotalHidden) {
-        val map = mapViewRef ?: return@LaunchedEffect
-
-        // Actualizar TileSource según la capa seleccionada
-        val tileSource = when (currentLayer) {
-            MapLayerType.ROADMAP -> GoogleMapsTileSource("GoogleRoadmap", "m")
-            MapLayerType.HYBRID -> GoogleMapsTileSource("GoogleHybrid", "y")
-            MapLayerType.TERRAIN -> GoogleMapsTileSource("GoogleTerrain", "p")
-            MapLayerType.OSM -> TileSourceFactory.MAPNIK
-        }
-        map.setTileSource(tileSource)
-
-        // Limpiar overlays previos preservando el locationOverlay si existe (evita problemas de rendimiento y duplicados)
-        val locOverlay = locationOverlayRef
-        map.overlays.clear()
-        if (locOverlay != null) {
-            map.overlays.add(locOverlay)
-        }
-
-        val allGeoPoints = mutableListOf<GeoPoint>()
-
+    // Construir lista de rutas/etapas a dibujar sin alterar datos originales de GPX ni coordenadas
+    val stageItems = remember(selectedStageIds, sortedStages, filteredTotalStages, allCaminos, caminoColorMap, mapScopeMode, isTotalHidden) {
+        val result = mutableListOf<MapLibreStageItem>()
         if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) {
-            // ==========================================
-            // LÓGICA: ESTE CAMINO
-            // ==========================================
             for (stg in sortedStages) {
                 if (!selectedStageIds.contains(stg.id)) continue
-
                 val colorHex = getStageColor(stg.dayNumber)
-                val colorInt = try {
-                    android.graphics.Color.parseColor(colorHex)
-                } catch (_: Exception) {
-                    android.graphics.Color.BLUE
-                }
-
                 val gpxPoints = GpxParser.deserializePoints(stg.gpxTrackJson)
                 val hasGpx = gpxPoints.size >= 2
-
-                val stagePoints: List<GeoPoint> = if (hasGpx) {
-                    gpxPoints.map { GeoPoint(it.lat, it.lon) }
+                val pts = if (hasGpx) {
+                    gpxPoints.map { LatLng(it.lat, it.lon) }
                 } else {
                     val startCoord = TownCoordinates.findCoordinates(stg.origin, context)
                     val endCoord = TownCoordinates.findCoordinates(stg.destination, context)
-
                     val (sLat, sLon) = when {
                         startCoord != null -> startCoord
                         endCoord != null -> Pair(endCoord.first + 0.12, endCoord.second + 0.12)
@@ -985,94 +925,23 @@ fun InteractiveMapScreen(
                         startCoord != null -> Pair(startCoord.first - 0.12, startCoord.second - 0.12)
                         else -> Pair(sLat - 0.08, sLon - 0.12)
                     }
-                    listOf(GeoPoint(sLat, sLon), GeoPoint(eLat, eLon))
+                    listOf(LatLng(sLat, sLon), LatLng(eLat, eLon))
                 }
-
-                if (stagePoints.size >= 2) {
-                    allGeoPoints.addAll(stagePoints)
-
-                    val polyline = Polyline(map)
-                    polyline.setPoints(stagePoints)
-                    polyline.outlinePaint.color = colorInt
-
-                    if (hasGpx) {
-                        polyline.outlinePaint.pathEffect = null
-                        polyline.outlinePaint.strokeWidth = 13f
-                    } else {
-                        polyline.outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 16f), 0f)
-                        polyline.outlinePaint.strokeWidth = 8f
-                    }
-
-                    polyline.setOnClickListener { _, _, _ ->
-                        selectedDetailStage = stg
-                        true
-                    }
-                    map.overlays.add(polyline)
-
-                    val startPoint = stagePoints.first()
-                    val startMarker = Marker(map).apply {
-                        position = startPoint
-                        icon = createStageMarkerDrawable(context, stg.dayNumber, colorHex, isDestination = false)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        val prefix = if (hasGpx) {
-                            if (isTravel) "Inicio día (GPX)" else "Inicio etapa (GPX)"
-                        } else {
-                            if (isTravel) "Día ${stg.dayNumber}" else "Etapa ${stg.dayNumber}"
-                        }
-                        title = "$prefix: ${stg.origin}"
-                        snippet = if (stg.distanceKm > 0.0) "${stg.distanceKm} km" else "0 km (Sin desplazamiento)"
-                        setOnMarkerClickListener { _, _ ->
-                            selectedDetailStage = stg
-                            true
-                        }
-                    }
-                    map.overlays.add(startMarker)
-
-                    val endPoint = stagePoints.last()
-                    val endMarker = Marker(map).apply {
-                        position = endPoint
-                        icon = createStageMarkerDrawable(context, stg.dayNumber, colorHex, isDestination = true)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        val endPrefix = if (hasGpx) {
-                            if (isTravel) "Fin día (GPX)" else "Fin etapa (GPX)"
-                        } else "Llegada"
-                        title = "$endPrefix: ${stg.destination}"
-                        snippet = if (stg.distanceKm > 0.0) "${stg.distanceKm} km" else "0 km (Fin de jornada)"
-                        setOnMarkerClickListener { _, _ ->
-                            selectedDetailStage = stg
-                            true
-                        }
-                    }
-                    map.overlays.add(endMarker)
+                if (pts.size >= 2) {
+                    result.add(MapLibreStageItem(stg, pts, hasGpx, colorHex, camino.title))
                 }
             }
-        } else {
-            // ==========================================
-            // LÓGICA: TOTAL (DISTINCIÓN POR COLORES DE CADA CAMINO / VIAJE)
-            // ==========================================
-            if (isTotalHidden) {
-                map.invalidate()
-            } else {
-                val stagesToDraw = filteredTotalStages.filter { it.distanceKm > 0.0 }
-
-                for (stg in stagesToDraw) {
-                // Color único e idéntico para todas las etapas, polilíneas y marcadores del mismo camino
+        } else if (!isTotalHidden) {
+            val stagesToDraw = filteredTotalStages.filter { it.distanceKm > 0.0 }
+            for (stg in stagesToDraw) {
                 val colorHex = caminoColorMap[stg.caminoId] ?: getCaminoColorHex(stg.caminoId)
-                val colorInt = try {
-                    android.graphics.Color.parseColor(colorHex)
-                } catch (_: Exception) {
-                    android.graphics.Color.BLUE
-                }
-
                 val gpxPoints = GpxParser.deserializePoints(stg.gpxTrackJson)
                 val hasGpx = gpxPoints.size >= 2
-
-                val stagePoints: List<GeoPoint> = if (hasGpx) {
-                    gpxPoints.map { GeoPoint(it.lat, it.lon) }
+                val pts = if (hasGpx) {
+                    gpxPoints.map { LatLng(it.lat, it.lon) }
                 } else {
                     val startCoord = TownCoordinates.findCoordinates(stg.origin, context)
                     val endCoord = TownCoordinates.findCoordinates(stg.destination, context)
-
                     val (sLat, sLon) = when {
                         startCoord != null -> startCoord
                         endCoord != null -> Pair(endCoord.first + 0.12, endCoord.second + 0.12)
@@ -1083,96 +952,50 @@ fun InteractiveMapScreen(
                         startCoord != null -> Pair(startCoord.first - 0.12, startCoord.second - 0.12)
                         else -> Pair(sLat - 0.08, sLon - 0.12)
                     }
-                    listOf(GeoPoint(sLat, sLon), GeoPoint(eLat, eLon))
+                    listOf(LatLng(sLat, sLon), LatLng(eLat, eLon))
                 }
-
-                if (stagePoints.size >= 2) {
-                    allGeoPoints.addAll(stagePoints)
-
-                    val polyline = Polyline(map)
-                    polyline.setPoints(stagePoints)
-                    polyline.outlinePaint.color = colorInt
-
-                    if (hasGpx) {
-                        polyline.outlinePaint.pathEffect = null
-                        polyline.outlinePaint.strokeWidth = 12f
-                    } else {
-                        polyline.outlinePaint.pathEffect = DashPathEffect(floatArrayOf(24f, 16f), 0f)
-                        polyline.outlinePaint.strokeWidth = 8f
-                    }
-
-                    polyline.setOnClickListener { _, _, _ ->
-                        selectedDetailStage = stg
-                        true
-                    }
-                    map.overlays.add(polyline)
-
+                if (pts.size >= 2) {
                     val cName = allCaminos.find { it.id == stg.caminoId }?.title ?: ""
-
-                    val startPoint = stagePoints.first()
-                    val startMarker = Marker(map).apply {
-                        position = startPoint
-                        icon = createStageMarkerDrawable(context, stg.dayNumber, colorHex, isDestination = false)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        val prefix = if (hasGpx) {
-                            if (isTravel) "Inicio día (GPX)" else "Inicio etapa (GPX)"
-                        } else {
-                            if (isTravel) "Día ${stg.dayNumber}" else "Etapa ${stg.dayNumber}"
-                        }
-                        title = "$cName - $prefix: ${stg.origin}"
-                        snippet = if (stg.distanceKm > 0.0) "${stg.distanceKm} km" else "0 km (Sin desplazamiento)"
-                        setOnMarkerClickListener { _, _ ->
-                            selectedDetailStage = stg
-                            true
-                        }
-                    }
-                    map.overlays.add(startMarker)
-
-                    val endPoint = stagePoints.last()
-                    val endMarker = Marker(map).apply {
-                        position = endPoint
-                        icon = createStageMarkerDrawable(context, stg.dayNumber, colorHex, isDestination = true)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        val endPrefix = if (hasGpx) {
-                            if (isTravel) "Fin día (GPX)" else "Fin etapa (GPX)"
-                        } else "Llegada"
-                        title = "$cName - $endPrefix: ${stg.destination}"
-                        snippet = if (stg.distanceKm > 0.0) "${stg.distanceKm} km" else "0 km (Fin de jornada)"
-                        setOnMarkerClickListener { _, _ ->
-                            selectedDetailStage = stg
-                            true
-                        }
-                    }
-                    map.overlays.add(endMarker)
+                    result.add(MapLibreStageItem(stg, pts, hasGpx, colorHex, cName))
                 }
+            }
+        }
+        result
+    }
+
+    val stageLookup = remember(stageItems) {
+        stageItems.associate { it.stage.id to it.stage }
+    }
+    val currentStageLookup by rememberUpdatedState(stageLookup)
+    val currentItemsState by rememberUpdatedState(stageItems)
+    val currentScopeState by rememberUpdatedState(mapScopeMode)
+
+    // Cargar/actualizar estilo MapLibre cuando cambia la capa o el tema claro/oscuro
+    LaunchedEffect(mapLibreMapRef, currentLayer, isDarkTheme) {
+        val map = mapLibreMapRef ?: return@LaunchedEffect
+        map.setStyle(buildMapStyleForLayer(currentLayer, isDarkTheme)) { loadedStyle ->
+            currentStyleRef = loadedStyle
+            enableMapLibreLocation(context, map, loadedStyle)
+            val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
+            applyMapOverlaysToStyle(context, loadedStyle, currentItemsState, strokePx)
+            val allPts = currentItemsState.flatMap { it.points }
+            if (allPts.isNotEmpty()) {
+                fitMapToPoints(map, allPts, animate = false)
             }
         }
     }
 
-        // Ajuste automático de cámara mediante BoundingBox con padding (para Este Camino o Total)
-        if (allGeoPoints.isNotEmpty()) {
-            try {
-                val baseBox = BoundingBox.fromGeoPoints(allGeoPoints)
-                val latSpan = (baseBox.latNorth - baseBox.latSouth).coerceAtLeast(0.04)
-                val lonSpan = (baseBox.lonEast - baseBox.lonWest).coerceAtLeast(0.04)
-                val paddedBox = BoundingBox(
-                    baseBox.latNorth + (latSpan * 0.45), // espacio para tarjeta superior
-                    baseBox.lonEast + (lonSpan * 0.15),
-                    baseBox.latSouth - (latSpan * 0.35), // espacio para controles inferiores
-                    baseBox.lonWest - (lonSpan * 0.15)
-                )
-                map.post {
-                    map.zoomToBoundingBox(paddedBox, true, 80)
-                    map.invalidate()
-                }
-            } catch (_: Exception) {
-                map.invalidate()
-            }
-        } else {
-            map.invalidate()
+    // Actualizar rutas, marcadores y encuadre cuando cambian las etapas o el filtro
+    LaunchedEffect(stageItems, currentStyleRef, mapLibreMapRef, mapScopeMode) {
+        val map = mapLibreMapRef ?: return@LaunchedEffect
+        val style = currentStyleRef ?: return@LaunchedEffect
+        if (!style.isFullyLoaded) return@LaunchedEffect
+        val strokePx = if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
+        applyMapOverlaysToStyle(context, style, stageItems, strokePx)
+        val allPts = stageItems.flatMap { it.points }
+        if (allPts.isNotEmpty()) {
+            fitMapToPoints(map, allPts, animate = true)
         }
-
-        map.invalidate()
     }
 
     Box(
@@ -1180,31 +1003,63 @@ fun InteractiveMapScreen(
             .fillMaxSize()
             .background(Color(0xFFF1F5F9))
     ) {
-        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + OSMDROID
+        // Ciclo de vida de MapLibre MapView (pausa automáticamente cuando no está visible)
+        DisposableEffect(lifecycleOwner, mapViewRef) {
+            val mv = mapViewRef
+            if (mv == null) {
+                onDispose { }
+            } else {
+                val observer = LifecycleEventObserver { _, event ->
+                    when (event) {
+                        Lifecycle.Event.ON_START -> mv.onStart()
+                        Lifecycle.Event.ON_RESUME -> mv.onResume()
+                        Lifecycle.Event.ON_PAUSE -> mv.onPause()
+                        Lifecycle.Event.ON_STOP -> mv.onStop()
+                        Lifecycle.Event.ON_DESTROY -> mv.onDestroy()
+                        else -> {}
+                    }
+                }
+                lifecycleOwner.lifecycle.addObserver(observer)
+                onDispose {
+                    lifecycleOwner.lifecycle.removeObserver(observer)
+                    mv.onPause()
+                    mv.onStop()
+                    mv.onDestroy()
+                }
+            }
+        }
+
+        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + MAPLIBRE (OPENFREEMAP)
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
-                .testTag("osmdroid_map_view"),
+                .testTag("maplibre_map_view"),
             factory = { ctx ->
                 MapView(ctx).apply {
-                    setMultiTouchControls(true)
-                    isTilesScaledToDpi = true
-
-                    val initialTileSource = when (currentLayer) {
-                        MapLayerType.ROADMAP -> GoogleMapsTileSource("GoogleRoadmap", "m")
-                        MapLayerType.HYBRID -> GoogleMapsTileSource("GoogleHybrid", "y")
-                        MapLayerType.TERRAIN -> GoogleMapsTileSource("GoogleTerrain", "p")
-                        MapLayerType.OSM -> TileSourceFactory.MAPNIK
+                    onCreate(null)
+                    getMapAsync { mapLibre ->
+                        mapLibre.uiSettings.apply {
+                            isAttributionEnabled = true
+                            isLogoEnabled = false
+                            isCompassEnabled = true
+                            isZoomGesturesEnabled = true
+                            isScrollGesturesEnabled = true
+                            isRotateGesturesEnabled = true
+                        }
+                        mapLibre.moveCamera(
+                            CameraUpdateFactory.newLatLngZoom(LatLng(42.88, -7.50), 8.0)
+                        )
+                        mapLibre.addOnMapClickListener { latLng ->
+                            val clicked = findClickedStage(mapLibre, latLng, currentStageLookup)
+                            if (clicked != null) {
+                                selectedDetailStage = clicked
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                        mapLibreMapRef = mapLibre
                     }
-                    setTileSource(initialTileSource)
-
-                    controller.setZoom(8.0)
-                    controller.setCenter(GeoPoint(42.88, -7.50))
-
-                    // Overlay de Mi Ubicación
-                    val myLocOverlay = MyLocationNewOverlay(GpsMyLocationProvider(ctx), this)
-                    overlays.add(myLocOverlay)
-                    locationOverlayRef = myLocOverlay
                     mapViewRef = this
                 }
             },
@@ -1506,8 +1361,12 @@ fun InteractiveMapScreen(
                     ) == PackageManager.PERMISSION_GRANTED
 
                     if (fineGranted || coarseGranted) {
-                        locationOverlayRef?.enableMyLocation()
-                        centerMapOnUser(context, mapViewRef, locationOverlayRef)
+                        val map = mapLibreMapRef
+                        val style = currentStyleRef
+                        if (map != null && style != null) {
+                            enableMapLibreLocation(context, map, style)
+                        }
+                        centerMapLibreOnUser(context, map)
                     } else {
                         locationPermissionLauncher.launch(
                             arrayOf(
@@ -1525,6 +1384,71 @@ fun InteractiveMapScreen(
             ) {
                 Icon(Icons.Default.MyLocation, contentDescription = "Mi Ubicación")
             }
+
+            // Botón Ajustar a la ruta completa
+            SmallFloatingActionButton(
+                onClick = {
+                    val map = mapLibreMapRef ?: return@SmallFloatingActionButton
+                    val allPts = stageItems.flatMap { it.points }
+                    if (allPts.isNotEmpty()) {
+                        fitMapToPoints(map, allPts, animate = true)
+                    }
+                },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = CaminoBlue,
+                modifier = Modifier
+                    .shadow(4.dp, CircleShape)
+                    .testTag("btn_fit_route")
+            ) {
+                Icon(Icons.Default.FitScreen, contentDescription = "Ajustar a la ruta")
+            }
+
+            // Controles de Zoom (+ / -)
+            SmallFloatingActionButton(
+                onClick = {
+                    mapLibreMapRef?.animateCamera(CameraUpdateFactory.zoomIn())
+                },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = CaminoBlue,
+                modifier = Modifier
+                    .shadow(4.dp, CircleShape)
+                    .testTag("btn_zoom_in")
+            ) {
+                Icon(Icons.Default.Add, contentDescription = "Acercar zoom")
+            }
+
+            SmallFloatingActionButton(
+                onClick = {
+                    mapLibreMapRef?.animateCamera(CameraUpdateFactory.zoomOut())
+                },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = CaminoBlue,
+                modifier = Modifier
+                    .shadow(4.dp, CircleShape)
+                    .testTag("btn_zoom_out")
+            ) {
+                Icon(Icons.Default.Remove, contentDescription = "Alejar zoom")
+            }
+        }
+
+        // Atribución cartográfica visible obligatoria (OpenFreeMap / IGN PNOA / Sentinel-2 / OSM)
+        Surface(
+            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
+            shape = RoundedCornerShape(6.dp),
+            shadowElevation = 2.dp,
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 10.dp, end = 10.dp, bottom = 78.dp)
+                .testTag("map_attribution_badge")
+        ) {
+            Text(
+                text = getAttributionTextForLayer(currentLayer, isDarkTheme),
+                fontSize = 9.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+            )
         }
 
         // TARJETA INFERIOR INTERACTIVA: Muestra resumen de la etapa al pulsar marcador o polyline
@@ -1662,19 +1586,18 @@ fun InteractiveMapScreen(
                             OutlinedButton(
                                 onClick = {
                                     val points = if (hasGpx) {
-                                        GpxParser.deserializePoints(stage.gpxTrackJson).map { GeoPoint(it.lat, it.lon) }
+                                        GpxParser.deserializePoints(stage.gpxTrackJson).map { LatLng(it.lat, it.lon) }
                                     } else {
-                                        val sCoord = TownCoordinates.findCoordinates(stage.origin)
-                                        val eCoord = TownCoordinates.findCoordinates(stage.destination)
+                                        val sCoord = TownCoordinates.findCoordinates(stage.origin, context)
+                                        val eCoord = TownCoordinates.findCoordinates(stage.destination, context)
                                         if (sCoord != null && eCoord != null) {
-                                            listOf(GeoPoint(sCoord.first, sCoord.second), GeoPoint(eCoord.first, eCoord.second))
+                                            listOf(LatLng(sCoord.first, sCoord.second), LatLng(eCoord.first, eCoord.second))
                                         } else emptyList()
                                     }
                                     if (points.isNotEmpty()) {
-                                        try {
-                                            val bBox = BoundingBox.fromGeoPoints(points)
-                                            mapViewRef?.zoomToBoundingBox(bBox, true, 120)
-                                        } catch (_: Exception) {}
+                                        mapLibreMapRef?.let { map ->
+                                            fitMapToPoints(map, points, paddingLeft = 100, paddingTop = 260, paddingRight = 100, paddingBottom = 220)
+                                        }
                                     }
                                 },
                                 shape = RoundedCornerShape(8.dp)
@@ -1818,17 +1741,17 @@ fun InteractiveMapScreen(
                                 onClick = {
                                     if (mapScopeMode == MapScopeMode.TOTAL) {
                                         selectedDetailStage = stg
-                                        val pts = GpxParser.deserializePoints(stg.gpxTrackJson).map { GeoPoint(it.lat, it.lon) }.ifEmpty {
+                                        val pts = GpxParser.deserializePoints(stg.gpxTrackJson).map { LatLng(it.lat, it.lon) }.ifEmpty {
                                             val sCoord = TownCoordinates.findCoordinates(stg.origin, context)
                                             val eCoord = TownCoordinates.findCoordinates(stg.destination, context)
                                             if (sCoord != null && eCoord != null) {
-                                                listOf(GeoPoint(sCoord.first, sCoord.second), GeoPoint(eCoord.first, eCoord.second))
+                                                listOf(LatLng(sCoord.first, sCoord.second), LatLng(eCoord.first, eCoord.second))
                                             } else emptyList()
                                         }
                                         if (pts.isNotEmpty()) {
-                                            try {
-                                                mapViewRef?.zoomToBoundingBox(BoundingBox.fromGeoPoints(pts), true, 120)
-                                            } catch (_: Exception) {}
+                                            mapLibreMapRef?.let { map ->
+                                                fitMapToPoints(map, pts, paddingLeft = 100, paddingTop = 260, paddingRight = 100, paddingBottom = 220)
+                                            }
                                         }
                                     } else {
                                         selectedStageIds = setOf(stg.id)
@@ -1966,39 +1889,6 @@ fun InteractiveMapScreen(
                     )
                 }
             }
-        }
-    }
-}
-
-/**
- * Centra el mapa en la ubicación del usuario de forma suave
- */
-private fun centerMapOnUser(
-    context: Context,
-    mapView: MapView?,
-    locationOverlay: MyLocationNewOverlay?
-) {
-    val map = mapView ?: return
-    val loc = locationOverlay?.myLocation
-
-    if (loc != null) {
-        map.controller.animateTo(loc)
-        map.controller.setZoom(15.0)
-    } else {
-        try {
-            val locManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            val lastGps = locManager?.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            val lastNet = locManager?.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-            val best = lastGps ?: lastNet
-            if (best != null) {
-                val pt = GeoPoint(best.latitude, best.longitude)
-                map.controller.animateTo(pt)
-                map.controller.setZoom(15.0)
-            } else {
-                Toast.makeText(context, "Obteniendo posición GPS...", Toast.LENGTH_SHORT).show()
-            }
-        } catch (_: SecurityException) {
-            Toast.makeText(context, "Permiso de ubicación no disponible", Toast.LENGTH_SHORT).show()
         }
     }
 }
