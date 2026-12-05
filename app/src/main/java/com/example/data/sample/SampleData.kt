@@ -66,7 +66,7 @@ object SampleData {
                 val obj = org.json.JSONObject().apply {
                     put("id", "wikiloc_camino_ingles_128031925")
                     put("name", "Wikiloc: Camino Inglés (Trazado Antiguo)")
-                    put("uri", com.example.data.gpx.CaminoInglesGpxProvider.WIKILOC_URL)
+                    put("uri", "https://es.wikiloc.com/rutas-senderismo/ferrol-a-santiago-camino-ingles-por-trazado-antiguo-128031925")
                     put("mimeType", "text/uri-list")
                     put("sizeBytes", 0L)
                     put("addedAt", System.currentTimeMillis())

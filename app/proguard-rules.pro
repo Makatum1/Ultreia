@@ -1,21 +1,35 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Ultreia R8 / ProGuard Rules
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
+# Preservar información de firmas genéricas y anotaciones (necesario para Gson, Room y Compose)
+-keepattributes Signature
+-keepattributes *Annotation*
+-keepattributes EnclosingMethod
+-keepattributes InnerClasses
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
+# Modelos de datos, copias de seguridad, IA y geocodificación (serialización Gson)
+-keep class com.example.data.model.** { *; }
+-keep class com.example.data.backup.** { *; }
+-keep class com.example.data.ai.** { *; }
+-keep class com.example.data.geo.** { *; }
+-keep class com.example.ui.settings.LanguageMode { *; }
 
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Room Database
+-keep class * extends androidx.room.RoomDatabase
+-dontwarn androidx.room.paging.**
+
+# MapLibre SDK
+-keep class org.maplibre.** { *; }
+-dontwarn org.maplibre.**
+
+# Google Play Services Auth & Drive
+-keep class com.google.android.gms.** { *; }
+-dontwarn com.google.android.gms.**
+-dontwarn com.google.api.**
+-dontwarn com.google.common.**
+
+# OkHttp / Okio / Coroutines
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

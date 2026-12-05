@@ -90,8 +90,10 @@ fun StageDetailScreen(
         val title = activeCamino?.title ?: ""
         title.contains("Inglés", ignoreCase = true) || title.contains("Ingles", ignoreCase = true)
     }
-    val points = remember(stage.gpxTrackJson) {
-        GpxParser.deserializePoints(stage.gpxTrackJson)
+    val points by produceState(initialValue = emptyList<com.example.data.model.GpxPoint>(), stage.gpxTrackJson) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            GpxParser.deserializePoints(stage.gpxTrackJson)
+        }
     }
     val hasGpx = !stage.gpxTrackJson.isNullOrBlank() && points.isNotEmpty()
     val showFichaTecnica = !isTravel || hasGpx
