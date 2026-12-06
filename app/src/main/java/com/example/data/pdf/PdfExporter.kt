@@ -3019,63 +3019,26 @@ object PdfExporter {
             canvas.drawPath(stagePath, linePaint)
         }
 
-        val occupiedRects = mutableListOf<RectF>()
-        val stagePrefix = if (isTravel) "D" else "E"
-
-        // Marcar claramente INICIO y FIN de cada etapa (evitando solapamientos en las etiquetas)
-        stageTracks.forEachIndexed { index, (stg, pts) ->
+        // Marcar solo los puntos de inicio/fin de cada etapa con el color de su etapa (sin carteles ni INICIO/FIN)
+        val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        stageTracks.forEachIndexed { index, (_, pts) ->
             if (pts.isEmpty()) return@forEachIndexed
             val stgColor = stageColors[index % stageColors.size]
             val pStart = pts.first()
             val pEnd = pts.last()
 
-            if (stageTracks.size == 1) {
-                val startLbl = if (stg.origin.isNotBlank()) "INICIO: ${stg.origin}" else "INICIO"
-                val endLbl = if (stg.destination.isNotBlank()) "FIN: ${stg.destination}" else "FIN"
-                occupiedRects.add(drawMapPin(canvas, projectX(pStart.lon), projectY(pStart.lat), COLOR_EMERALD, startLbl))
-                occupiedRects.add(drawMapPin(canvas, projectX(pEnd.lon), projectY(pEnd.lat), COLOR_GOLD_DARK, endLbl))
-            } else {
-                val sx = projectX(pStart.lon)
-                val sy = projectY(pStart.lat)
-                val ex = projectX(pEnd.lon)
-                val ey = projectY(pEnd.lat)
+            val sx = projectX(pStart.lon)
+            val sy = projectY(pStart.lat)
+            val ex = projectX(pEnd.lon)
+            val ey = projectY(pEnd.lat)
 
-                val startLbl = if (index == 0) "INICIO ${stagePrefix}${stg.dayNumber}" else "${stagePrefix}${stg.dayNumber} INI"
-                val startRect = RectF(sx - 24f, sy - 16f, sx + 24f, sy - 5f)
-                if (occupiedRects.none { RectF.intersects(it, startRect) }) {
-                    occupiedRects.add(drawMapPin(canvas, sx, sy, COLOR_EMERALD, startLbl))
-                } else {
-                    val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-                    canvas.drawCircle(sx, sy, 4.5f, dotP)
-                    dotP.color = COLOR_EMERALD
-                    canvas.drawCircle(sx, sy, 3.0f, dotP)
-                }
-
-                val endLbl = if (index == stageTracks.lastIndex) "FIN ${stagePrefix}${stg.dayNumber}" else "${stagePrefix}${stg.dayNumber} FIN"
-                val endRect = RectF(ex - 24f, ey - 16f, ex + 24f, ey - 5f)
-                if (occupiedRects.none { RectF.intersects(it, endRect) }) {
-                    occupiedRects.add(drawMapPin(canvas, ex, ey, stgColor, endLbl))
-                } else {
-                    val dotP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-                    canvas.drawCircle(ex, ey, 4.5f, dotP)
-                    dotP.color = COLOR_GOLD_DARK
-                    canvas.drawCircle(ex, ey, 3.0f, dotP)
-                }
-            }
+            dotPaint.color = Color.WHITE
+            canvas.drawCircle(sx, sy, 4.4f, dotPaint)
+            canvas.drawCircle(ex, ey, 4.4f, dotPaint)
+            dotPaint.color = stgColor
+            canvas.drawCircle(sx, sy, 2.9f, dotPaint)
+            canvas.drawCircle(ex, ey, 2.9f, dotPaint)
         }
-
-        // Nombres de 5-8 localidades relevantes sobre satélite sin solapamiento
-        val totalKm = stageTracks.sumOf { it.first.distanceKm }
-        PdfSatelliteMapHelper.drawNonOverlappingSatelliteTownLabels(
-            canvas = canvas,
-            bounds = bounds,
-            points = allPoints,
-            stages = stageTracks.map { it.first },
-            totalKm = totalKm,
-            occupiedRects = occupiedRects,
-            projectX = ::projectX,
-            projectY = ::projectY
-        )
 
         val zoom = calculateBestZoom(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, 7, 13, 14)
         val metersPerTilePx = (40075016.686 * Math.cos(Math.toRadians((bbMinLat + bbMaxLat) / 2.0))) / (256.0 * (1 shl zoom))

@@ -110,15 +110,15 @@ object PdfSatelliteMapHelper {
         val spanY = (maxY - minY).coerceAtLeast(100.0)
         val aspect = spanX / spanY
 
-        val maxDim = 1500
+        val maxDim = 1000
         val reqW: Int
         val reqH: Int
         if (aspect >= 1.0) {
-            reqW = maxDim.coerceAtLeast(targetW.coerceAtLeast(600)).coerceAtMost(1600)
-            reqH = (reqW / aspect).roundToInt().coerceIn(300, 1600)
+            reqW = maxDim.coerceAtLeast(targetW.coerceAtLeast(500)).coerceAtMost(1000)
+            reqH = (reqW / aspect).roundToInt().coerceIn(280, 1000)
         } else {
-            reqH = maxDim.coerceAtLeast(targetH.coerceAtLeast(600)).coerceAtMost(1600)
-            reqW = (reqH * aspect).roundToInt().coerceIn(300, 1600)
+            reqH = maxDim.coerceAtLeast(targetH.coerceAtLeast(500)).coerceAtMost(1000)
+            reqW = (reqH * aspect).roundToInt().coerceIn(280, 1000)
         }
 
         val bboxStr = String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f", minX, minY, maxX, maxY)
@@ -126,8 +126,8 @@ object PdfSatelliteMapHelper {
         // 1. Mapa cartográfico detallado con Geoapify (ciudades, carreteras, ríos, pueblos y relieve suave)
         val geoKey = AiSecurityManager.getEmbeddedGeoapifyApiKey()
         if (!geoKey.isNullOrBlank()) {
-            val geoW = reqW.coerceAtMost(1200)
-            val geoH = reqH.coerceAtMost(1200)
+            val geoW = reqW.coerceAtMost(960)
+            val geoH = reqH.coerceAtMost(960)
             val geoCacheKey = sha256Short("geo_bright_${bboxStr}_${geoW}x${geoH}")
             memoryCache[geoCacheKey]?.let { cached ->
                 if (!cached.isRecycled) return SatelliteMapResult(cached, "Geoapify © OpenMapTiles · Datos © OpenStreetMap")
@@ -268,8 +268,8 @@ object PdfSatelliteMapHelper {
     private fun downloadBitmapFromUrl(urlString: String): Pair<Bitmap, ByteArray>? {
         return try {
             val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8000
-                readTimeout = 15000
+                connectTimeout = 5000
+                readTimeout = 8000
                 setRequestProperty("User-Agent", USER_AGENT)
             }
             if (conn.responseCode == 200) {
