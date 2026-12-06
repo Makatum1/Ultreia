@@ -170,16 +170,14 @@ class Fase8VerificationTest {
     @Test
     fun mapLibreHelper_attributionsAndEsFrPtSatelliteCoverage_areAccurate() {
         val lightAttr = getAttributionTextForLayer(MapLayerType.ROADMAP, isDarkTheme = false)
-        val cartoAttr = getAttributionTextForLayer(MapLayerType.CARTO_VOYAGER, isDarkTheme = false)
+        val osmAttr = getAttributionTextForLayer(MapLayerType.OPEN_STREET_MAP, isDarkTheme = false)
         val satAttr = getAttributionTextForLayer(MapLayerType.HYBRID, isDarkTheme = false)
         val terrainAttr = getAttributionTextForLayer(MapLayerType.TERRAIN, isDarkTheme = false)
-        val osmAttr = getAttributionTextForLayer(MapLayerType.OPEN_STREET_MAP, isDarkTheme = false)
 
-        assertTrue(lightAttr.contains("Google Maps"))
-        assertTrue(cartoAttr.contains("Carto Voyager"))
-        assertTrue(satAttr.contains("Satélite"))
-        assertTrue(terrainAttr.contains("Relieve"))
+        assertTrue(lightAttr.contains("Geoapify"))
         assertTrue(osmAttr.contains("OpenStreetMap"))
+        assertTrue(satAttr.contains("Esri World Imagery"))
+        assertTrue(terrainAttr.contains("OpenTopoMap"))
 
         // España, Francia y Portugal -> Satélite permitido
         assertTrue(com.example.ui.screens.isPointInSatSupportedCountries(42.8805, -8.5456)) // Santiago

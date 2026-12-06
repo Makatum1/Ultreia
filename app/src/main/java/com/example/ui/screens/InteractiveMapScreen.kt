@@ -70,6 +70,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.CaminoViewModel
 import com.example.R
+import com.example.data.ai.AiSecurityManager
 import com.example.data.gpx.GpxParser
 import com.example.data.model.CaminoEntity
 import com.example.data.model.GpxPoint
@@ -316,97 +317,66 @@ fun InteractiveMapScreen(
     var showLabels by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     var showTrails by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
 
-    val systemLanguageTag = remember {
-        val loc = Locale.getDefault()
-        if (loc.toLanguageTag().isNotBlank()) loc.toLanguageTag() else "es-ES"
-    }
+    val geoapifyKey = remember { AiSecurityManager.getEmbeddedGeoapifyApiKey().orEmpty() }
 
-    val googleRoadmapTileSource = remember(systemLanguageTag) {
-        object : OnlineTileSourceBase(
-            "GoogleRoadmap",
-            0, 20, 256, ".png",
-            arrayOf(
-                "https://mt0.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
-                "https://mt1.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
-                "https://mt2.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
-                "https://mt3.google.com/vt/lyrs=m&hl=$systemLanguageTag&"
-            )
-        ) {
-            override fun getTileURLString(pMapTileIndex: Long): String {
-                val zoom = MapTileIndex.getZoom(pMapTileIndex)
-                val x = MapTileIndex.getX(pMapTileIndex)
-                val y = MapTileIndex.getY(pMapTileIndex)
-                return "${baseUrl}x=$x&y=$y&z=$zoom"
+    val geoapifyTileSource = remember(geoapifyKey) {
+        if (geoapifyKey.isBlank()) {
+            TileSourceFactory.MAPNIK
+        } else {
+            object : OnlineTileSourceBase(
+                "GeoapifyBright",
+                0, 20, 256, ".png",
+                arrayOf("https://maps.geoapify.com/v1/tile/osm-bright/")
+            ) {
+                override fun getTileURLString(pMapTileIndex: Long): String {
+                    val zoom = MapTileIndex.getZoom(pMapTileIndex)
+                    val x = MapTileIndex.getX(pMapTileIndex)
+                    val y = MapTileIndex.getY(pMapTileIndex)
+                    return "${baseUrl}$zoom/$x/$y.png?apiKey=$geoapifyKey"
+                }
             }
         }
     }
 
-    val cartoVoyagerTileSource = remember {
+    val esriSatelliteTileSource = remember {
         object : OnlineTileSourceBase(
-            "CartoVoyager",
-            0, 19, 256, ".png",
-            arrayOf(
-                "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
-                "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
-            )
+            "EsriWorldImagery",
+            0, 19, 256, ".jpg",
+            arrayOf("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/")
         ) {
             override fun getTileURLString(pMapTileIndex: Long): String {
                 val zoom = MapTileIndex.getZoom(pMapTileIndex)
                 val x = MapTileIndex.getX(pMapTileIndex)
                 val y = MapTileIndex.getY(pMapTileIndex)
-                return "$baseUrl$zoom/$x/$y.png"
+                return "${baseUrl}$zoom/$y/$x"
             }
         }
     }
 
-    val googleSatelliteTileSource = remember(systemLanguageTag) {
+    val openTopoMapTileSource = remember {
         object : OnlineTileSourceBase(
-            "GoogleSatelliteHybrid",
-            0, 20, 256, ".png",
+            "OpenTopoMap",
+            0, 17, 256, ".png",
             arrayOf(
-                "https://mt0.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
-                "https://mt1.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
-                "https://mt2.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
-                "https://mt3.google.com/vt/lyrs=y&hl=$systemLanguageTag&"
+                "https://a.tile.opentopomap.org/",
+                "https://b.tile.opentopomap.org/",
+                "https://c.tile.opentopomap.org/"
             )
         ) {
             override fun getTileURLString(pMapTileIndex: Long): String {
                 val zoom = MapTileIndex.getZoom(pMapTileIndex)
                 val x = MapTileIndex.getX(pMapTileIndex)
                 val y = MapTileIndex.getY(pMapTileIndex)
-                return "${baseUrl}x=$x&y=$y&z=$zoom"
-            }
-        }
-    }
-
-    val googleTerrainTileSource = remember(systemLanguageTag) {
-        object : OnlineTileSourceBase(
-            "GoogleTerrain",
-            0, 20, 256, ".png",
-            arrayOf(
-                "https://mt0.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
-                "https://mt1.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
-                "https://mt2.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
-                "https://mt3.google.com/vt/lyrs=p&hl=$systemLanguageTag&"
-            )
-        ) {
-            override fun getTileURLString(pMapTileIndex: Long): String {
-                val zoom = MapTileIndex.getZoom(pMapTileIndex)
-                val x = MapTileIndex.getX(pMapTileIndex)
-                val y = MapTileIndex.getY(pMapTileIndex)
-                return "${baseUrl}x=$x&y=$y&z=$zoom"
+                return "${baseUrl}$zoom/$x/$y.png"
             }
         }
     }
 
     val activeTileSource: ITileSource = when (currentLayer) {
-        MapLayerType.ROADMAP -> googleRoadmapTileSource
-        MapLayerType.HYBRID -> googleSatelliteTileSource
-        MapLayerType.TERRAIN -> googleTerrainTileSource
-        MapLayerType.CARTO_VOYAGER -> cartoVoyagerTileSource
+        MapLayerType.ROADMAP -> geoapifyTileSource
         MapLayerType.OPEN_STREET_MAP -> TileSourceFactory.MAPNIK
+        MapLayerType.HYBRID -> esriSatelliteTileSource
+        MapLayerType.TERRAIN -> openTopoMapTileSource
     }
 
     var osmMapViewRef by remember { mutableStateOf<MapView?>(null) }

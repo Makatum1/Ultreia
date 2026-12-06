@@ -8,11 +8,10 @@ data class LatLng(
 )
 
 enum class MapLayerType(val label: String, val iconDescription: String) {
-    ROADMAP("Google Maps (Estándar)", "Mapa estándar de carreteras y calles"),
-    HYBRID("Satélite (Híbrido)", "Vista satélite con carreteras y etiquetas"),
-    TERRAIN("Relieve (Terreno)", "Mapa topográfico de relieve y terreno"),
-    CARTO_VOYAGER("Carto Voyager (Limpio)", "Mapa limpio de diseño claro"),
-    OPEN_STREET_MAP("OpenStreetMap", "Mapa colaborativo OpenStreetMap")
+    ROADMAP("Geoapify", "Mapa callejero claro (por defecto)"),
+    OPEN_STREET_MAP("OpenStreetMap", "Mapa colaborativo OpenStreetMap"),
+    HYBRID("Satélite (Esri World Imagery)", "Imágenes satélite de alta resolución"),
+    TERRAIN("Relieve (OpenTopoMap)", "Mapa topográfico de relieve y senderos")
 }
 
 data class MapLibreStageItem(
@@ -38,10 +37,9 @@ fun arePointsInSatSupportedCountries(points: List<LatLng>): Boolean {
 
 fun getAttributionTextForLayer(layer: MapLayerType, isDarkTheme: Boolean = false): String {
     return when (layer) {
-        MapLayerType.ROADMAP -> "Google Maps (Estándar)"
-        MapLayerType.HYBRID -> "Satélite (Híbrido)"
-        MapLayerType.TERRAIN -> "Relieve (Terreno)"
-        MapLayerType.CARTO_VOYAGER -> "Carto Voyager © CARTO · Datos © OpenStreetMap"
+        MapLayerType.ROADMAP -> "Geoapify © OpenMapTiles · Datos © OpenStreetMap"
         MapLayerType.OPEN_STREET_MAP -> "OpenStreetMap · Datos © OpenStreetMap"
+        MapLayerType.HYBRID -> "Satélite · Esri World Imagery"
+        MapLayerType.TERRAIN -> "Relieve · OpenTopoMap (CC-BY-SA)"
     }
 }
