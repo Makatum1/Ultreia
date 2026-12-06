@@ -1,6 +1,7 @@
 ﻿package com.example.ui.screens
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
@@ -8,7 +9,17 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.location.Location
+import android.location.LocationManager
+import android.os.Handler
+import android.os.Looper
+import android.webkit.JavascriptInterface
+import android.webkit.WebSettings
+import android.webkit.WebView
 import android.widget.Toast
+import com.example.data.ai.AiSecurityManager
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -60,13 +71,7 @@ import com.example.data.pdf.PdfExporter
 import com.example.ui.settings.LanguageMode
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
-import org.maplibre.android.MapLibre
-import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
-import org.maplibre.android.maps.MapLibreMap
-import org.maplibre.android.maps.MapLibreMapOptions
-import org.maplibre.android.maps.MapView
-import org.maplibre.android.maps.Style
 import java.util.Locale
 
 val STAGE_COLORS = listOf(
@@ -281,8 +286,7 @@ fun InteractiveMapScreen(
 
     fun tr(key: String, fallback: String): String = viewModel?.string(key) ?: fallback
 
-    // Inicializar MapLibre con applicationContext
-    remember(context) { MapLibre.getInstance(context.applicationContext) }
+    val geoapifyKey = remember { AiSecurityManager.getEmbeddedGeoapifyApiKey().orEmpty() }
     val isDarkTheme = isSystemInDarkTheme()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -310,10 +314,41 @@ fun InteractiveMapScreen(
     var isMapStyleLoading by remember { mutableStateOf(true) }
     var styleReloadTrigger by remember { mutableIntStateOf(0) }
 
-    // Referencia al MapView, MapLibreMap y Style activos
-    var mapViewRef by remember { mutableStateOf<MapView?>(null) }
-    var mapLibreMapRef by remember { mutableStateOf<MapLibreMap?>(null) }
-    var currentStyleRef by remember { mutableStateOf<Style?>(null) }
+    // Referencia al WebView del mapa y su estado listo
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var isWebMapReady by remember { mutableStateOf(false) }
+
+    fun centerWebMapOnUser() {
+        val wv = webViewRef ?: return
+        val fineGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_FINE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        val coarseGranted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!fineGranted && !coarseGranted) return
+        try {
+            val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+            val providers = listOf(
+                LocationManager.GPS_PROVIDER,
+                LocationManager.NETWORK_PROVIDER,
+                LocationManager.PASSIVE_PROVIDER
+            )
+            val bestLoc: Location? = providers.mapNotNull { provider ->
+                try { lm?.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
+            }.maxByOrNull { it.time }
+            if (bestLoc != null) {
+                wv.evaluateJavascript(
+                    "window.ultreiaSetUserLocation(${bestLoc.latitude}, ${bestLoc.longitude})",
+                    null
+                )
+            } else {
+                Toast.makeText(context, "Ubicación no disponible aún. Activa el GPS.", Toast.LENGTH_SHORT).show()
+            }
+        } catch (_: Exception) {
+            Toast.makeText(context, "No se pudo obtener la ubicación.", Toast.LENGTH_SHORT).show()
+        }
+    }
 
     // Launcher de permisos de ubicación
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -322,12 +357,7 @@ fun InteractiveMapScreen(
         val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            val map = mapLibreMapRef
-            val style = currentStyleRef
-            if (map != null && style != null) {
-                enableMapLibreLocation(context, map, style)
-            }
-            centerMapLibreOnUser(context, map)
+            centerWebMapOnUser()
         } else {
             Toast.makeText(context, "Permiso de ubicación denegado", Toast.LENGTH_SHORT).show()
         }
@@ -429,177 +459,156 @@ fun InteractiveMapScreen(
         stageItems.associate { it.stage.id to it.stage }
     }
     val currentStageLookup by rememberUpdatedState(stageLookup)
-    val currentItemsState by rememberUpdatedState(stageItems)
-    val currentScopeState by rememberUpdatedState(mapScopeMode)
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
 
-    // Cargar estilo seleccionado sin doble setStyle simultáneo, y con respaldo local si tarda >6,5s
-    LaunchedEffect(mapLibreMapRef, effectiveLayer, styleReloadTrigger) {
-        val map = mapLibreMapRef ?: return@LaunchedEffect
+    val stagesJsonPayload = remember(stageItems, mapScopeMode) {
+        val strokePx = if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) 5.2 else 4.4
+        val arr = JSONArray()
+        stageItems.forEach { item ->
+            val ptsArr = JSONArray()
+            item.points.forEach { pt ->
+                ptsArr.put(JSONArray().put(pt.latitude).put(pt.longitude))
+            }
+            val labelText = if (item.stage.title.isNotBlank()) {
+                "${item.stage.dayNumber}. ${item.stage.title}"
+            } else {
+                "Etapa ${item.stage.dayNumber}"
+            }
+            arr.put(
+                JSONObject()
+                    .put("stageId", item.stage.id)
+                    .put("dayNumber", item.stage.dayNumber)
+                    .put("label", labelText)
+                    .put("colorHex", item.colorHex)
+                    .put("hasGpx", item.hasGpx)
+                    .put("strokePx", strokePx)
+                    .put("points", ptsArr)
+            )
+        }
+        arr.toString()
+    }
+
+    // Cambiar capa base cuando cambia la selección o se pulsa Reintentar
+    LaunchedEffect(isWebMapReady, effectiveLayer, styleReloadTrigger) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!isWebMapReady) return@LaunchedEffect
         mapLoadError = null
         isMapStyleLoading = true
-        var remoteLoaded = false
-
-        val timeoutJob = launch {
-            kotlinx.coroutines.delay(6500)
-            if (!remoteLoaded) {
-                isMapStyleLoading = false
-                mapLoadError = "Tiempo de espera agotado cargando ${effectiveLayer.label}. Puedes reintentar o usar Callejero IGN."
-                map.setStyle(buildLocalFallbackStyle(false)) { localStyle ->
-                    currentStyleRef = localStyle
-                    val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
-                    applyMapOverlaysToStyle(context, localStyle, currentItemsState, strokePx)
-                    val allPts = currentItemsState.flatMap { it.points }
-                    if (allPts.isNotEmpty()) {
-                        fitMapToPoints(map, allPts, animate = false)
-                    }
-                }
-            }
-        }
-
-        map.setStyle(buildMapStyleForLayer(effectiveLayer, false)) { loadedStyle ->
-            remoteLoaded = true
-            isMapStyleLoading = false
-            timeoutJob.cancel()
-            mapLoadError = null
-            currentStyleRef = loadedStyle
-            customizeOpenFreeMapStyle(loadedStyle, effectiveLayer, false, showLabels, showTrails)
-            enableMapLibreLocation(context, map, loadedStyle)
-            val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
-            applyMapOverlaysToStyle(context, loadedStyle, currentItemsState, strokePx)
-            val allPts = currentItemsState.flatMap { it.points }
-            if (allPts.isNotEmpty()) {
-                fitMapToPoints(map, allPts, animate = false)
-            }
-        }
+        val js = "window.ultreiaSetLayer(${JSONObject.quote(effectiveLayer.name)}, ${JSONObject.quote(geoapifyKey)}, $showLabels);"
+        wv.evaluateJavascript(js, null)
+        kotlinx.coroutines.delay(1500)
+        isMapStyleLoading = false
     }
 
-    // Aplicar interruptores de Etiquetas y Senderos sin recargar todo el estilo
-    LaunchedEffect(showLabels, showTrails, currentStyleRef, effectiveLayer, isDarkTheme) {
-        val style = currentStyleRef ?: return@LaunchedEffect
-        if (style.isFullyLoaded) {
-            customizeOpenFreeMapStyle(style, effectiveLayer, isDarkTheme, showLabels, showTrails)
-        }
+    LaunchedEffect(isWebMapReady, showLabels) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!isWebMapReady) return@LaunchedEffect
+        wv.evaluateJavascript("window.ultreiaSetLabelsVisible($showLabels);", null)
     }
 
-    // Actualizar rutas, marcadores y encuadre cuando cambian las etapas o el filtro
-    LaunchedEffect(stageItems, currentStyleRef, mapLibreMapRef, mapScopeMode) {
-        val map = mapLibreMapRef ?: return@LaunchedEffect
-        val style = currentStyleRef ?: return@LaunchedEffect
-        if (!style.isFullyLoaded) return@LaunchedEffect
-        val strokePx = if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
-        applyMapOverlaysToStyle(context, style, stageItems, strokePx)
-        val allPts = stageItems.flatMap { it.points }
-        if (allPts.isNotEmpty()) {
-            fitMapToPoints(map, allPts, animate = true)
-        }
+    LaunchedEffect(isWebMapReady, showTrails) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!isWebMapReady) return@LaunchedEffect
+        wv.evaluateJavascript("window.ultreiaSetTrailsVisible($showTrails);", null)
+    }
+
+    LaunchedEffect(isWebMapReady, stagesJsonPayload) {
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (!isWebMapReady) return@LaunchedEffect
+        wv.evaluateJavascript("window.ultreiaSetStages($stagesJsonPayload, true, true);", null)
     }
 
     Box(
         modifier = modifier.fillMaxSize()
     ) {
-        // Vigilar si getMapAsync no responde en 3,5 segundos para nunca dejar la pantalla muda
-        LaunchedEffect(mapViewRef) {
-            if (mapViewRef != null && mapLibreMapRef == null) {
-                kotlinx.coroutines.delay(3500)
-                if (mapLibreMapRef == null) {
-                    mapLoadError = "No se pudo inicializar el motor del mapa (getMapAsync sin respuesta)."
-                }
-            }
-        }
-
-        // Ciclo de vida de MapLibre MapView sin llamadas duplicadas a onStart/onResume
-        DisposableEffect(lifecycleOwner, mapViewRef) {
-            val mv = mapViewRef
-            if (mv == null) {
+        DisposableEffect(lifecycleOwner, webViewRef) {
+            val wv = webViewRef
+            if (wv == null) {
                 onDispose { }
             } else {
-                var isStarted = false
-                var isResumed = false
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
-                        Lifecycle.Event.ON_START -> if (!isStarted) { mv.onStart(); isStarted = true }
-                        Lifecycle.Event.ON_RESUME -> {
-                            if (!isStarted) { mv.onStart(); isStarted = true }
-                            if (!isResumed) { mv.onResume(); isResumed = true }
-                        }
-                        Lifecycle.Event.ON_PAUSE -> if (isResumed) { mv.onPause(); isResumed = false }
-                        Lifecycle.Event.ON_STOP -> if (isStarted) { mv.onStop(); isStarted = false }
-                        Lifecycle.Event.ON_DESTROY -> mv.onDestroy()
+                        Lifecycle.Event.ON_RESUME -> wv.onResume()
+                        Lifecycle.Event.ON_PAUSE -> wv.onPause()
                         else -> {}
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(observer)
-                    if (isResumed) mv.onPause()
-                    if (isStarted) mv.onStop()
-                    mv.onDestroy()
+                    wv.destroy()
                 }
             }
         }
 
-        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + MAPLIBRE (TEXTURE MODE + SIN FOREGROUND CREMA)
+        // MAPA INTERACTIVO LEAFLET EN WEBVIEW CON CACHÉ PERSISTENTE EN DISCO (80 MB)
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("maplibre_map_view"),
             factory = { ctx ->
-                val options = MapLibreMapOptions.createFromAttributes(ctx).apply {
-                    textureMode(true)
-                    foregroundLoadColor(android.graphics.Color.TRANSPARENT)
-                }
-                MapView(ctx, options).apply {
+                @SuppressLint("SetJavaScriptEnabled")
+                val wv = WebView(ctx).apply {
                     layoutParams = android.view.ViewGroup.LayoutParams(
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT
                     )
-                    foreground = null
-                    onCreate(null)
-                    addOnDidFailLoadingMapListener { errorMsg ->
-                        isMapStyleLoading = false
-                        mapLoadError = errorMsg.ifBlank {
-                            "No se pudo cargar el mapa base (${currentLayer.label})."
-                        }
-                        mapLibreMapRef?.let { map ->
-                            map.setStyle(buildLocalFallbackStyle(false)) { localStyle ->
-                                currentStyleRef = localStyle
-                                val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
-                                applyMapOverlaysToStyle(context, localStyle, currentItemsState, strokePx)
-                                val allPts = currentItemsState.flatMap { it.points }
-                                if (allPts.isNotEmpty()) {
-                                    fitMapToPoints(map, allPts, animate = false)
+                    setBackgroundColor(android.graphics.Color.parseColor("#E9EEF4"))
+                    settings.javaScriptEnabled = true
+                    settings.domStorageEnabled = true
+                    settings.cacheMode = WebSettings.LOAD_DEFAULT
+                    settings.setSupportZoom(true)
+                    settings.builtInZoomControls = false
+                    settings.displayZoomControls = false
+                    webViewClient = MapTileCacheHelper.createWebViewClient(ctx)
+                    addJavascriptInterface(
+                        object {
+                            @JavascriptInterface
+                            fun onMapReady() {
+                                mainHandler.post {
+                                    isWebMapReady = true
+                                    isMapStyleLoading = false
                                 }
                             }
-                        }
-                    }
-                    getMapAsync { mapLibre ->
-                        mapLibre.uiSettings.apply {
-                            isAttributionEnabled = true
-                            isLogoEnabled = false
-                            isCompassEnabled = true
-                            isZoomGesturesEnabled = true
-                            isScrollGesturesEnabled = true
-                            isRotateGesturesEnabled = true
-                        }
-                        mapLibre.moveCamera(
-                            CameraUpdateFactory.newLatLngZoom(LatLng(42.88, -7.50), 8.0)
-                        )
-                        mapLibre.addOnMapClickListener { latLng ->
-                            val clicked = findClickedStage(mapLibre, latLng, currentStageLookup)
-                            if (clicked != null) {
-                                selectedDetailStage = clicked
-                                true
-                            } else {
-                                false
+
+                            @JavascriptInterface
+                            fun onTileLoaded() {
+                                mainHandler.post {
+                                    isMapStyleLoading = false
+                                    if (mapLoadError != null) {
+                                        mapLoadError = null
+                                    }
+                                }
                             }
-                        }
-                        mapLibreMapRef = mapLibre
-                    }
-                    mapViewRef = this
+
+                            @JavascriptInterface
+                            fun onTileError(message: String) {
+                                mainHandler.post {
+                                    isMapStyleLoading = false
+                                    mapLoadError = message.ifBlank {
+                                        "No se pudo cargar el mapa base (${currentLayer.label})."
+                                    }
+                                }
+                            }
+
+                            @JavascriptInterface
+                            fun onStageClick(stageId: Long) {
+                                mainHandler.post {
+                                    currentStageLookup[stageId]?.let { clicked ->
+                                        selectedDetailStage = clicked
+                                    }
+                                }
+                            }
+                        },
+                        "UltreiaMapBridge"
+                    )
+                    loadUrl("https://appassets.ultreia.local/leaflet/map.html")
                 }
+                webViewRef = wv
+                wv
             },
-            update = { mapView ->
-                mapViewRef = mapView
+            update = { wv ->
+                webViewRef = wv
             }
         )
 
@@ -917,12 +926,7 @@ fun InteractiveMapScreen(
                     ) == PackageManager.PERMISSION_GRANTED
 
                     if (fineGranted || coarseGranted) {
-                        val map = mapLibreMapRef
-                        val style = currentStyleRef
-                        if (map != null && style != null) {
-                            enableMapLibreLocation(context, map, style)
-                        }
-                        centerMapLibreOnUser(context, map)
+                        centerWebMapOnUser()
                     } else {
                         locationPermissionLauncher.launch(
                             arrayOf(
@@ -944,11 +948,7 @@ fun InteractiveMapScreen(
             // Botón Ajustar a la ruta completa
             SmallFloatingActionButton(
                 onClick = {
-                    val map = mapLibreMapRef ?: return@SmallFloatingActionButton
-                    val allPts = stageItems.flatMap { it.points }
-                    if (allPts.isNotEmpty()) {
-                        fitMapToPoints(map, allPts, animate = true)
-                    }
+                    webViewRef?.evaluateJavascript("window.ultreiaFitRoute();", null)
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = CaminoBlue,
@@ -962,7 +962,7 @@ fun InteractiveMapScreen(
             // Controles de Zoom (+ / -)
             SmallFloatingActionButton(
                 onClick = {
-                    mapLibreMapRef?.animateCamera(CameraUpdateFactory.zoomIn())
+                    webViewRef?.evaluateJavascript("window.ultreiaZoomIn();", null)
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = CaminoBlue,
@@ -975,7 +975,7 @@ fun InteractiveMapScreen(
 
             SmallFloatingActionButton(
                 onClick = {
-                    mapLibreMapRef?.animateCamera(CameraUpdateFactory.zoomOut())
+                    webViewRef?.evaluateJavascript("window.ultreiaZoomOut();", null)
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = CaminoBlue,
@@ -1258,9 +1258,10 @@ fun InteractiveMapScreen(
                                         } else emptyList()
                                     }
                                     if (points.isNotEmpty()) {
-                                        mapLibreMapRef?.let { map ->
-                                            fitMapToPoints(map, points, paddingLeft = 100, paddingTop = 260, paddingRight = 100, paddingBottom = 220)
+                                        val ptsArr = JSONArray().apply {
+                                            points.forEach { pt -> put(JSONArray().put(pt.latitude).put(pt.longitude)) }
                                         }
+                                        webViewRef?.evaluateJavascript("window.ultreiaFitPoints($ptsArr);", null)
                                     }
                                 },
                                 shape = RoundedCornerShape(8.dp)
@@ -1412,9 +1413,10 @@ fun InteractiveMapScreen(
                                             } else emptyList()
                                         }
                                         if (pts.isNotEmpty()) {
-                                            mapLibreMapRef?.let { map ->
-                                                fitMapToPoints(map, pts, paddingLeft = 100, paddingTop = 260, paddingRight = 100, paddingBottom = 220)
+                                            val ptsArr = JSONArray().apply {
+                                                pts.forEach { pt -> put(JSONArray().put(pt.latitude).put(pt.longitude)) }
                                             }
+                                            webViewRef?.evaluateJavascript("window.ultreiaFitPoints($ptsArr);", null)
                                         }
                                     } else {
                                         selectedStageIds = setOf(stg.id)

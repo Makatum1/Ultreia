@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<link rel="stylesheet" href="https://appassets.ultreia.local/leaflet/leaflet.css" />
+<style>
+  html, body, #map {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #E9EEF4;
+    overflow: hidden;
+    -webkit-tap-highlight-color: transparent;
+  }
+  .ultreia-pin {
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    border: 2.5px solid #FFFFFF;
+    color: #FFFFFF;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-weight: 700;
+    font-size: 12px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 2px 6px rgba(0,0,0,0.38);
+    box-sizing: border-box;
+    cursor: pointer;
+  }
+  .ultreia-arrow {
+    width: 18px;
+    height: 18px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .ultreia-user-dot {
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    background: #1A73E8;
+    border: 3px solid #FFFFFF;
+    box-shadow: 0 0 0 6px rgba(26, 115, 232, 0.25), 0 2px 5px rgba(0,0,0,0.35);
+    box-sizing: border-box;
+  }
+  .leaflet-tooltip.ultreia-label {
+    background: rgba(255, 255, 255, 0.92);
+    border: 1px solid rgba(11, 87, 208, 0.25);
+    border-radius: 6px;
+    color: #1F2937;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 6px;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.18);
+  }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<script src="https://appassets.ultreia.local/leaflet/leaflet.js"></script>
+<script>
+(function() {
+  var map = L.map('map', {
+    center: [42.88, -7.50],
+    zoom: 7,
+    zoomControl: false,
+    attributionControl: false,
+    preferCanvas: true
+  });
+
+  var baseGroup = L.layerGroup().addTo(map);
+  var trailsGroup = L.layerGroup().addTo(map);
+  var markersGroup = L.layerGroup().addTo(map);
+  var userLayer = L.layerGroup().addTo(map);
+
+  var lastBounds = null;
+  var currentShowLabels = true;
+  var currentShowTrails = true;
+  var tileLoadedCount = 0;
+  var tileErrorCount = 0;
+  var currentStagesPayload = [];
+
+  function attachTileListeners(tileLayer) {
+    tileLayer.on('tileload', function() {
+      tileLoadedCount++;
+      if (window.UltreiaMapBridge) {
+        window.UltreiaMapBridge.onTileLoaded();
+      }
+    });
+    tileLayer.on('tileerror', function() {
+      tileErrorCount++;
+      if (tileLoadedCount === 0 && tileErrorCount >= 4 && window.UltreiaMapBridge) {
+        window.UltreiaMapBridge.onTileError('Sin respuesta del servidor de mapas o sin conexión.');
+      }
+    });
+    return tileLayer;
+  }
+
+  window.ultreiaSetLayer = function(layerName, geoapifyKey, showLabels) {
+    currentShowLabels = !!showLabels;
+    baseGroup.clearLayers();
+    tileLoadedCount = 0;
+    tileErrorCount = 0;
+
+    var hasGeo = geoapifyKey && geoapifyKey.length > 0;
+    var geoBrightUrl = hasGeo
+      ? ('https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=' + encodeURIComponent(geoapifyKey))
+      : null;
+    var ignBaseUrl = 'https://www.ign.es/wmts/ign-base?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=IGNBaseTodo&STYLE=default&FORMAT=image/png&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
+
+    if (layerName === 'IGN_BASE') {
+      baseGroup.addLayer(attachTileListeners(L.tileLayer(ignBaseUrl, { maxZoom: 20, minZoom: 2 })));
+    } else if (layerName === 'HYBRID') {
+      baseGroup.addLayer(attachTileListeners(L.tileLayer.wms('https://cartografia.dgterritorio.gov.pt/wms/ortos2021', {
+        layers: 'Ortos2021',
+        format: 'image/jpeg',
+        transparent: false,
+        version: '1.3.0',
+        bounds: [[36.9, -9.6], [42.2, -6.1]],
+        maxZoom: 19,
+        minZoom: 5
+      })));
+      baseGroup.addLayer(attachTileListeners(L.tileLayer(
+        'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg',
+        { bounds: [[41.3, -5.2], [51.2, 9.7]], maxZoom: 19, minZoom: 5 }
+      )));
+      baseGroup.addLayer(attachTileListeners(L.tileLayer(
+        'https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
+        { bounds: [[35.8, -9.4], [43.9, 4.5]], maxZoom: 20, minZoom: 5 }
+      )));
+      baseGroup.addLayer(attachTileListeners(L.tileLayer(
+        'https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
+        { bounds: [[27.4, -18.5], [29.6, -13.2]], maxZoom: 20, minZoom: 5 }
+      )));
+    } else if (layerName === 'TERRAIN') {
+      if (geoBrightUrl) {
+        baseGroup.addLayer(attachTileListeners(L.tileLayer(geoBrightUrl, { maxZoom: 20, minZoom: 2 })));
+      }
+      baseGroup.addLayer(attachTileListeners(L.tileLayer(
+        'https://www.ign.es/wmts/mapa-raster?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=MTN&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
+        { bounds: [[27.4, -18.5], [43.9, 4.5]], maxZoom: 19, minZoom: 5 }
+      )));
+    } else {
+      // ROADMAP: Geoapify OSM Bright con respaldo IGN Base
+      if (geoBrightUrl) {
+        baseGroup.addLayer(attachTileListeners(L.tileLayer(geoBrightUrl, { maxZoom: 20, minZoom: 2 })));
+      } else {
+        baseGroup.addLayer(attachTileListeners(L.tileLayer(ignBaseUrl, { maxZoom: 20, minZoom: 2 })));
+      }
+    }
+
+    if (currentStagesPayload.length > 0) {
+      renderStages(currentStagesPayload, false, false);
+    }
+  };
+
+  function bearingDeg(p1, p2) {
+    var rad = Math.PI / 180;
+    var lat1 = p1[0] * rad, lat2 = p2[0] * rad;
+    var dLon = (p2[1] - p1[1]) * rad;
+    var y = Math.sin(dLon) * Math.cos(lat2);
+    var x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon);
+    return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+  }
+
+  function renderStages(items, fitBounds, animate) {
+    currentStagesPayload = items || [];
+    trailsGroup.clearLayers();
+    markersGroup.clearLayers();
+
+    var bounds = L.latLngBounds();
+    var hasAnyPoint = false;
+
+    items.forEach(function(item) {
+      var pts = item.points || [];
+      if (pts.length === 0) return;
+
+      pts.forEach(function(p) {
+        bounds.extend(p);
+        hasAnyPoint = true;
+      });
+
+      if (pts.length >= 2) {
+        var casing = L.polyline(pts, {
+          color: '#FFFFFF',
+          weight: (item.strokePx || 5) + 3.2,
+          opacity: 0.92,
+          lineCap: 'round',
+          lineJoin: 'round'
+        });
+        var line = L.polyline(pts, {
+          color: item.colorHex || '#1A73E8',
+          weight: item.strokePx || 5,
+          opacity: item.hasGpx ? 0.95 : 0.78,
+          dashArray: item.hasGpx ? null : '8, 6',
+          lineCap: 'round',
+          lineJoin: 'round'
+        });
+        line.on('click', function() {
+          if (window.UltreiaMapBridge) {
+            window.UltreiaMapBridge.onStageClick(item.stageId);
+          }
+        });
+        trailsGroup.addLayer(casing);
+        trailsGroup.addLayer(line);
+
+        if (item.hasGpx && pts.length >= 8) {
+          var step = Math.max(1, Math.floor(pts.length / 4));
+          for (var idx = step; idx < pts.length - 1; idx += step) {
+            var deg = bearingDeg(pts[idx - 1], pts[idx + 1]);
+            var arrowHtml = '<div class="ultreia-arrow" style="transform:rotate(' + deg.toFixed(0) + 'deg)">'
+              + '<svg width="16" height="16" viewBox="0 0 24 24">'
+              + '<path d="M12 3 L19 19 L12 15 L5 19 Z" fill="' + (item.colorHex || '#1A73E8') + '" stroke="#FFFFFF" stroke-width="2" stroke-linejoin="round"/>'
+              + '</svg></div>';
+            var arrowIcon = L.divIcon({
+              className: '',
+              html: arrowHtml,
+              iconSize: [18, 18],
+              iconAnchor: [9, 9]
+            });
+            trailsGroup.addLayer(L.marker(pts[idx], { icon: arrowIcon, interactive: false }));
+          }
+        }
+      }
+
+      var pinPos = pts[0];
+      var pinIcon = L.divIcon({
+        className: '',
+        html: '<div class="ultreia-pin" style="background:' + (item.colorHex || '#1A73E8') + '">' + item.dayNumber + '</div>',
+        iconSize: [30, 30],
+        iconAnchor: [15, 15]
+      });
+      var marker = L.marker(pinPos, { icon: pinIcon });
+      if (currentShowLabels && item.label) {
+        marker.bindTooltip(item.label, {
+          direction: 'top',
+          offset: [0, -14],
+          className: 'ultreia-label',
+          permanent: items.length <= 12
+        });
+      }
+      marker.on('click', function() {
+        if (window.UltreiaMapBridge) {
+          window.UltreiaMapBridge.onStageClick(item.stageId);
+        }
+      });
+      markersGroup.addLayer(marker);
+    });
+
+    if (currentShowTrails) {
+      if (!map.hasLayer(trailsGroup)) map.addLayer(trailsGroup);
+    } else {
+      if (map.hasLayer(trailsGroup)) map.removeLayer(trailsGroup);
+    }
+
+    lastBounds = hasAnyPoint ? bounds : null;
+    if (fitBounds && lastBounds) {
+      map.fitBounds(lastBounds, {
+        paddingTopLeft: [34, 175],
+        paddingBottomRight: [56, 85],
+        maxZoom: 14,
+        animate: !!animate
+      });
+    }
+  }
+
+  window.ultreiaSetStages = function(items, fitBounds, animate) {
+    renderStages(items, fitBounds, animate);
+  };
+
+  window.ultreiaSetTrailsVisible = function(visible) {
+    currentShowTrails = !!visible;
+    if (currentShowTrails) {
+      if (!map.hasLayer(trailsGroup)) map.addLayer(trailsGroup);
+    } else {
+      if (map.hasLayer(trailsGroup)) map.removeLayer(trailsGroup);
+    }
+  };
+
+  window.ultreiaSetLabelsVisible = function(visible) {
+    currentShowLabels = !!visible;
+    if (currentStagesPayload.length > 0) {
+      renderStages(currentStagesPayload, false, false);
+    }
+  };
+
+  window.ultreiaFitRoute = function() {
+    if (lastBounds) {
+      map.fitBounds(lastBounds, {
+        paddingTopLeft: [34, 175],
+        paddingBottomRight: [56, 85],
+        maxZoom: 14,
+        animate: true
+      });
+    }
+  };
+
+  window.ultreiaFitPoints = function(points) {
+    if (!points || points.length === 0) return;
+    if (points.length === 1) {
+      map.setView(points[0], 13, { animate: true });
+      return;
+    }
+    var b = L.latLngBounds(points);
+    map.fitBounds(b, {
+      paddingTopLeft: [40, 185],
+      paddingBottomRight: [56, 170],
+      maxZoom: 15,
+      animate: true
+    });
+  };
+
+  window.ultreiaZoomIn = function() {
+    map.zoomIn();
+  };
+
+  window.ultreiaZoomOut = function() {
+    map.zoomOut();
+  };
+
+  window.ultreiaSetUserLocation = function(lat, lon) {
+    userLayer.clearLayers();
+    var icon = L.divIcon({
+      className: '',
+      html: '<div class="ultreia-user-dot"></div>',
+      iconSize: [18, 18],
+      iconAnchor: [9, 9]
+    });
+    L.marker([lat, lon], { icon: icon, interactive: false }).addTo(userLayer);
+    map.setView([lat, lon], Math.max(map.getZoom(), 14), { animate: true });
+  };
+
+  if (window.UltreiaMapBridge) {
+    window.UltreiaMapBridge.onMapReady();
+  }
+})();
+</script>
+</body>
+</html>

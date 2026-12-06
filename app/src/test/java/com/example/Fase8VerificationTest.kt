@@ -174,12 +174,14 @@ class Fase8VerificationTest {
         val satAttr = getAttributionTextForLayer(MapLayerType.HYBRID, isDarkTheme = false)
         val terrainAttr = getAttributionTextForLayer(MapLayerType.TERRAIN, isDarkTheme = false)
 
-        assertTrue(lightAttr.contains("OpenFreeMap"))
+        assertTrue(lightAttr.contains("Geoapify"))
+        assertTrue(lightAttr.contains("OpenStreetMap"))
         assertTrue(ignAttr.contains("IGN Base"))
         assertTrue(satAttr.contains("scne.es"))
         assertTrue(satAttr.contains("Géoplateforme"))
         assertTrue(satAttr.contains("DGT"))
-        assertTrue(terrainAttr.contains("OpenFreeMap"))
+        assertTrue(terrainAttr.contains("IGN MTN"))
+        assertTrue(terrainAttr.contains("Geoapify"))
 
         // España, Francia y Portugal -> Satélite permitido
         assertTrue(com.example.ui.screens.isPointInSatSupportedCountries(42.8805, -8.5456)) // Santiago

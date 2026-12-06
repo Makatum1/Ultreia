@@ -110,10 +110,10 @@ fun buildMapStyleForLayer(layer: MapLayerType, isDarkTheme: Boolean = false): St
 
 fun getAttributionTextForLayer(layer: MapLayerType, isDarkTheme: Boolean = false): String {
     return when (layer) {
-        MapLayerType.ROADMAP -> "OpenFreeMap © OpenMapTiles · Datos © OpenStreetMap"
+        MapLayerType.ROADMAP -> "Geoapify © OpenMapTiles · Datos © OpenStreetMap"
         MapLayerType.IGN_BASE -> "© Sistema Cartográfico Nacional (scne.es) · IGN Base (CC BY 4.0)"
         MapLayerType.HYBRID -> "© Sistema Cartográfico Nacional (scne.es) IGN PNOA · © IGN France Géoplateforme · © DGT/SNIG Portugal"
-        MapLayerType.TERRAIN -> "OpenFreeMap Relieve © OpenMapTiles · Datos © OpenStreetMap"
+        MapLayerType.TERRAIN -> "© Sistema Cartográfico Nacional (scne.es) IGN MTN · Geoapify © OpenStreetMap"
     }
 }
 

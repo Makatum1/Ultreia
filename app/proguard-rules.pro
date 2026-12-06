@@ -17,9 +17,13 @@
 -keep class * extends androidx.room.RoomDatabase
 -dontwarn androidx.room.paging.**
 
-# MapLibre SDK
+# MapLibre SDK & WebView JavascriptInterface
 -keep class org.maplibre.** { *; }
 -dontwarn org.maplibre.**
+-keepattributes JavascriptInterface
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 
 # Google Play Services Auth & Drive
 -keep class com.google.android.gms.** { *; }
