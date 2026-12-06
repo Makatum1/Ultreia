@@ -2,6 +2,7 @@ package com.example.data.pdf
 
 import android.content.Context
 import android.graphics.*
+import com.example.data.ai.AiSecurityManager
 import com.example.data.model.GpxPoint
 import com.example.data.model.StageEntity
 import com.example.ui.screens.TownCoordinates
@@ -14,7 +15,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.*
 
 /**
- * Resultado de la descarga de ortofoto satélite para los mapas del PDF.
+ * Resultado de la descarga de ortofoto satélite o mapa de calles para los mapas del PDF.
  * Si `bitmap` es null, `errorMessage` explica el motivo para avisar al usuario sin generar mapas en blanco.
  */
 data class SatelliteMapResult(
@@ -32,8 +33,9 @@ object PdfSatelliteMapHelper {
     private const val SEGMENT_GAP_THRESHOLD_METERS = 1500.0
 
     const val ATTRIBUTION_IGN_PNOA = "© Sistema Cartográfico Nacional (scne.es) · IGN PNOA (CC BY 4.0)"
-    const val ATTRIBUTION_SENTINEL2 = "Sentinel-2 cloudless by EOX IT Services GmbH (CC BY 4.0)"
-    const val ATTRIBUTION_OSM = "© OpenStreetMap contributors (ODbL)"
+    const val ATTRIBUTION_FR_GEOPF = "© IGN France / Géoplateforme (Licence Ouverte 2.0)"
+    const val ATTRIBUTION_PT_DGT = "© Direção-Geral do Território (DGT/SNIG)"
+    const val ATTRIBUTION_OUTSIDE_STREET = "Mapa de calles (satélite disponible solo en España, Francia y Portugal)"
 
     private val memoryCache = ConcurrentHashMap<String, Bitmap>()
 
@@ -63,23 +65,32 @@ object PdfSatelliteMapHelper {
         val inPeninsulaBox = minLat >= 35.8 && maxLat <= 43.9 && minLon >= -9.4 && maxLon <= 4.5
         if (!inPeninsulaBox) return false
 
-        // Excluir Portugal (Porto, Coimbra, Lisboa, Algarve) para usar Sentinel-2 global allí
         val touchesPortugal = (minLon < -7.5 && minLat < 41.85 && maxLat > 36.9 && minLon < -6.3) ||
             (minLon < -8.2 && minLat < 42.05)
         if (touchesPortugal) return false
 
-        // Excluir sur de Francia (ej. Saint-Jean-Pied-de-Port en 43.16, -1.23)
         val touchesFrance = maxLat > 42.95 && maxLon > -1.75
         if (touchesFrance) return false
 
         return true
     }
 
+    fun isInsideFranceCoverage(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double): Boolean {
+        return minLat >= 41.3 && maxLat <= 51.2 && minLon >= -5.2 && maxLon <= 9.7 &&
+            !(maxLat < 43.0 && minLon < 3.0 && minLat < 42.3)
+    }
+
+    fun isInsidePortugalCoverage(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double): Boolean {
+        return minLat >= 36.9 && maxLat <= 42.2 && minLon >= -9.6 && maxLon <= -6.1 && maxLon <= -6.3
+    }
+
     /**
-     * Descarga en alta resolución la imagen satélite WMS para el BoundingBox exacto en EPSG:3857.
-     * - En España: IGN PNOA Máxima Actualidad (WMS https://www.ign.es/wms-inspire/pnoa-ma, CC BY 4.0).
-     * - Fuera de España: Sentinel-2 Cloudless 2024 (EOX WMS, CC BY 4.0).
-     * Si no hay conexión o falla el servicio, devuelve bitmap = null y un mensaje de error claro.
+     * Descarga en alta resolución la imagen satélite WMS para el BoundingBox exacto en EPSG:3857:
+     * - España: IGN PNOA Máxima Actualidad (WMS https://www.ign.es/wms-inspire/pnoa-ma, CC BY 4.0).
+     * - Francia: IGN Géoplateforme (WMS https://data.geopf.fr/wms-r/wms, Licence Ouverte 2.0).
+     * - Portugal: DGT / SNIG (WMS https://cartografia.dgterritorio.gov.pt/wms/ortos2021).
+     * - Rutas transfronterizas (ES+FR o ES+PT): combina ambas capas WMS sin huecos.
+     * - Fuera de España/Francia/Portugal: mapa de calles (sin usar tiles.openstreetmap.org masivamente).
      */
     fun fetchHighResSatelliteBitmap(
         context: Context,
@@ -110,26 +121,69 @@ object PdfSatelliteMapHelper {
             reqW = (reqH * aspect).roundToInt().coerceIn(300, 1600)
         }
 
+        val bboxStr = String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f", minX, minY, maxX, maxY)
+
         val inSpain = isInsideSpainCoverage(minLat, maxLat, minLon, maxLon)
-        val attribution = if (inSpain) ATTRIBUTION_IGN_PNOA else ATTRIBUTION_SENTINEL2
+        val touchesSpain = (minLat <= 43.9 && maxLat >= 35.8 && minLon <= 4.5 && maxLon >= -9.4) ||
+            (minLat <= 29.6 && maxLat >= 27.4 && minLon <= -13.2 && maxLon >= -18.5)
+        val inFrance = !inSpain && isInsideFranceCoverage(minLat, maxLat, minLon, maxLon)
+        val inPortugal = !inSpain && isInsidePortugalCoverage(minLat, maxLat, minLon, maxLon)
 
-        val bboxStr = String.format(
-            Locale.US,
-            "%.2f,%.2f,%.2f,%.2f",
-            minX, minY, maxX, maxY
-        )
+        val pnoaUrl = "https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
+            "&LAYERS=OI.OrthoimageCoverage&STYLES=&FORMAT=image/jpeg" +
+            "&CRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
+        val pnoaPngUrl = "https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
+            "&LAYERS=OI.OrthoimageCoverage&STYLES=&FORMAT=image/png&TRANSPARENT=TRUE" +
+            "&CRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
+        val frUrl = "https://data.geopf.fr/wms-r/wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
+            "&LAYERS=ORTHOIMAGERY.ORTHOPHOTOS&STYLES=&FORMAT=image/jpeg" +
+            "&CRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
+        val ptUrl = "https://cartografia.dgterritorio.gov.pt/wms/ortos2021?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
+            "&LAYERS=Ortos2021&STYLES=&FORMAT=image/jpeg" +
+            "&CRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
 
-        val primaryUrl = if (inSpain) {
-            "https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
-                "&LAYERS=OI.OrthoimageCoverage&STYLES=&FORMAT=image/jpeg" +
-                "&CRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
-        } else {
-            "https://tiles.maps.eox.at/wms?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap" +
-                "&LAYERS=s2cloudless-2024_3857&STYLES=&FORMAT=image/jpeg" +
-                "&SRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
+        // Fuera de España, Francia y Portugal -> mapa de calles (sin tiles.openstreetmap.org masivo)
+        if (!inSpain && !inFrance && !inPortugal && !touchesSpain) {
+            val geoKey = AiSecurityManager.getEmbeddedGeoapifyApiKey()
+            if (!geoKey.isNullOrBlank()) {
+                val staticUrl = String.format(
+                    Locale.US,
+                    "https://maps.geoapify.com/v1/staticmap?style=osm-bright&width=%d&height=%d&area=rect:%.5f,%.5f,%.5f,%.5f&apiKey=%s",
+                    reqW.coerceAtMost(1200),
+                    reqH.coerceAtMost(1200),
+                    minLon, minLat, maxLon, maxLat,
+                    geoKey
+                )
+                val staticBmp = downloadBitmapFromUrl(staticUrl)?.first
+                if (staticBmp != null) {
+                    return SatelliteMapResult(staticBmp, "$ATTRIBUTION_OUTSIDE_STREET · Geoapify")
+                }
+            }
+            return SatelliteMapResult(
+                bitmap = null,
+                attribution = ATTRIBUTION_OUTSIDE_STREET,
+                errorMessage = "No se pudo descargar el mapa de calles para el tramo fuera de España, Francia y Portugal. Comprueba tu conexión e inténtalo de nuevo."
+            )
         }
 
-        val cacheKey = sha256Short("${if (inSpain) "pnoa" else "eox"}_${bboxStr}_${reqW}x${reqH}")
+        val primaryTag = when {
+            inSpain -> "pnoa"
+            inFrance && touchesSpain -> "fr_es"
+            inPortugal && touchesSpain -> "pt_es"
+            inFrance -> "fr"
+            inPortugal -> "pt"
+            else -> "pnoa"
+        }
+        val attribution = when (primaryTag) {
+            "pnoa" -> ATTRIBUTION_IGN_PNOA
+            "fr" -> ATTRIBUTION_FR_GEOPF
+            "pt" -> ATTRIBUTION_PT_DGT
+            "fr_es" -> "$ATTRIBUTION_IGN_PNOA · $ATTRIBUTION_FR_GEOPF"
+            "pt_es" -> "$ATTRIBUTION_IGN_PNOA · $ATTRIBUTION_PT_DGT"
+            else -> ATTRIBUTION_IGN_PNOA
+        }
+
+        val cacheKey = sha256Short("${primaryTag}_${bboxStr}_${reqW}x${reqH}")
         memoryCache[cacheKey]?.let { cached ->
             if (!cached.isRecycled) return SatelliteMapResult(cached, attribution)
         }
@@ -145,22 +199,43 @@ object PdfSatelliteMapHelper {
             }
         }
 
-        val downloaded = downloadBitmapFromUrl(primaryUrl)
-        if (downloaded != null) {
-            val (bmp, bytes) = downloaded
-            try { cacheFile.writeBytes(bytes) } catch (_: Exception) {}
-            memoryCache[cacheKey] = bmp
-            return SatelliteMapResult(bmp, attribution)
+        val resultBitmap: Bitmap? = when (primaryTag) {
+            "pnoa" -> downloadBitmapFromUrl(pnoaUrl)?.first
+            "fr" -> downloadBitmapFromUrl(frUrl)?.first
+            "pt" -> downloadBitmapFromUrl(ptUrl)?.first
+            "fr_es" -> compositeBorderSatellite(frUrl, pnoaPngUrl)
+            "pt_es" -> compositeBorderSatellite(ptUrl, pnoaPngUrl)
+            else -> downloadBitmapFromUrl(pnoaUrl)?.first
         }
 
-        // Si en España falló PNOA temporalmente, intentar Sentinel-2 WMS antes de rendirse?
-        // No mezclamos silenciosamente si el servicio falla: avisamos claramente para no entregar mapa en blanco.
-        val serviceName = if (inSpain) "IGN PNOA" else "Sentinel-2 (EOX)"
+        if (resultBitmap != null) {
+            try {
+                cacheFile.outputStream().use { out ->
+                    resultBitmap.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                }
+            } catch (_: Exception) {}
+            memoryCache[cacheKey] = resultBitmap
+            return SatelliteMapResult(resultBitmap, attribution)
+        }
+
         return SatelliteMapResult(
             bitmap = null,
             attribution = attribution,
-            errorMessage = "No se pudo descargar la vista satélite ($serviceName). Comprueba tu conexión a Internet e inténtalo de nuevo."
+            errorMessage = "No se pudo descargar la vista satélite ($attribution). Comprueba tu conexión a Internet e inténtalo de nuevo."
         )
+    }
+
+    private fun compositeBorderSatellite(baseUrl: String, overlayPngUrl: String): Bitmap? {
+        val base = downloadBitmapFromUrl(baseUrl)?.first
+        val overlay = downloadBitmapFromUrl(overlayPngUrl)?.first
+        if (base == null && overlay == null) return null
+        if (base == null) return overlay
+        if (overlay == null) return base
+        val combined = base.copy(Bitmap.Config.ARGB_8888, true)
+        val c = Canvas(combined)
+        c.drawBitmap(overlay, 0f, 0f, null)
+        overlay.recycle()
+        return combined
     }
 
     private fun downloadBitmapFromUrl(urlString: String): Pair<Bitmap, ByteArray>? {
@@ -249,14 +324,12 @@ object PdfSatelliteMapHelper {
             else -> 8
         }
 
-        // Reservar zonas de brújula (arriba derecha), escala (abajo izquierda) y créditos (abajo derecha)
         occupiedRects.add(RectF(bounds.right - 38f, bounds.top, bounds.right, bounds.top + 38f))
         occupiedRects.add(RectF(bounds.left, bounds.bottom - 30f, bounds.left + 125f, bounds.bottom))
         occupiedRects.add(RectF(bounds.right - 220f, bounds.bottom - 22f, bounds.right, bounds.bottom))
 
         val candidates = LinkedHashMap<String, Pair<Double, Double>>()
 
-        // 1. Pueblos de etapas intermedias (prioritarios)
         for (stg in stages) {
             if (stg.origin.isNotBlank()) {
                 val c = TownCoordinates.findCoordinates(stg.origin)
@@ -268,13 +341,11 @@ object PdfSatelliteMapHelper {
             }
         }
 
-        // 2. Pueblos cercanos al track GPX desde el diccionario local
         val nearTowns = TownCoordinates.findTownsNearPoints(points, maxDistKm = 6.0, maxCount = 20)
         for ((name, coord) in nearTowns) {
             candidates.putIfAbsent(name.trim(), coord)
         }
 
-        // Filtrar dentro del área visible con margen
         val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textSize = 7.2f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
@@ -288,7 +359,6 @@ object PdfSatelliteMapHelper {
                 y in (bounds.top + 18f)..(bounds.bottom - 18f)
         }
 
-        // Elegir muestra distribuida si hay más candidatos que targetLabels
         val ordered = if (visibleCandidates.size <= targetLabels) {
             visibleCandidates
         } else {
@@ -308,7 +378,6 @@ object PdfSatelliteMapHelper {
             val pillW = tw + 10f
             val pillH = 12.5f
 
-            // Probar 4 posiciones alrededor del punto para evitar solapamientos
             val offsets = listOf(
                 RectF(x + 6f, y - pillH / 2f, x + 6f + pillW, y + pillH / 2f),
                 RectF(x - pillW - 6f, y - pillH / 2f, x - 6f, y + pillH / 2f),
@@ -326,14 +395,12 @@ object PdfSatelliteMapHelper {
 
             occupiedRects.add(RectF(chosenRect.left - 2f, chosenRect.top - 2f, chosenRect.right + 2f, chosenRect.bottom + 2f))
 
-            // Punto de localidad sobre satélite
             pillPaint.style = Paint.Style.FILL
             pillPaint.color = Color.WHITE
             canvas.drawCircle(x, y, 3.3f, pillPaint)
             pillPaint.color = Color.rgb(30, 58, 138)
             canvas.drawCircle(x, y, 2.0f, pillPaint)
 
-            // Pastilla oscura con borde blanco para máxima legibilidad sobre satélite
             pillPaint.color = Color.argb(225, 15, 23, 42)
             canvas.drawRoundRect(chosenRect, 3f, 3f, pillPaint)
 

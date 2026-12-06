@@ -205,4 +205,83 @@ class Fase8VerificationTest {
         val base = java.io.File("/tmp/extract").canonicalPath
         assertFalse(normalized.startsWith(base + java.io.File.separator))
     }
+
+    @Test
+    fun caminoIngles_ownAndPredefinedWithSameName_remainIndependent() = runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val db = Room.inMemoryDatabaseBuilder(ctx, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = db.caminoDao()
+            val ownId = dao.insertCamino(
+                CaminoEntity(
+                    title = "Camino Inglés",
+                    subtitle = "Mis tracks personales",
+                    totalEstimatedKm = 118.0,
+                    isTravelGuide = false
+                )
+            )
+            dao.insertStage(
+                StageEntity(
+                    caminoId = ownId,
+                    dayNumber = 1,
+                    title = "Mi Etapa 1",
+                    origin = "Ferrol",
+                    destination = "Pontedeume",
+                    distanceKm = 28.4,
+                    elevationGainM = 450,
+                    elevationLossM = 420,
+                    estimatedTime = "6h 15m",
+                    difficulty = "Media",
+                    gpxTrackJson = "[{\"lat\":43.48,\"lon\":-8.23,\"ele\":10.0},{\"lat\":43.41,\"lon\":-8.17,\"ele\":25.0}]",
+                    spentAmount = 32.5
+                )
+            )
+
+            val predefId = dao.insertCamino(
+                CaminoEntity(
+                    title = "Camino Inglés",
+                    subtitle = "Ferrol - Santiago (Predefinido)",
+                    totalEstimatedKm = 112.5,
+                    isTravelGuide = false,
+                    attachedFilesJson = "[{\"id\":\"wikiloc_camino_ingles_128031925\",\"uri\":\"https://es.wikiloc.com/rutas-senderismo/ferrol-a-santiago-camino-ingles-por-trazado-antiguo-128031925\"}]"
+                )
+            )
+
+            val all = dao.getAllCaminosOnce()
+            assertEquals(2, all.size)
+            val ownStages = dao.getStagesForCaminoOnce(ownId)
+            val predefStages = dao.getStagesForCaminoOnce(predefId)
+            assertEquals(1, ownStages.size)
+            assertEquals(0, predefStages.size)
+            assertFalse(ownStages.first().gpxTrackJson.isNullOrBlank())
+            assertEquals(32.5, ownStages.first().spentAmount, 0.001)
+        } finally {
+            db.close()
+        }
+    }
+
+    @Test
+    fun gpxParser_large5000PointsTrack_parsesCleanly() {
+        val sb = StringBuilder("<gpx version=\"1.1\"><trk><trkseg>")
+        for (i in 0 until 5000) {
+            val lat = 42.80 + (i * 0.0001)
+            val lon = -8.55 + (i * 0.0001)
+            sb.append("<trkpt lat=\"$lat\" lon=\"$lon\"><ele>${100 + (i % 50)}</ele></trkpt>")
+        }
+        sb.append("</trkseg></trk></gpx>")
+        val parsed = GpxParser.parse(sb.toString())
+        assertTrue("Expected non-empty points, got ${parsed.points.size}", parsed.points.size >= 2)
+        assertTrue("Expected distance > 50 km, got ${parsed.distanceKm}", parsed.distanceKm > 50.0)
+    }
+
+    @Test
+    fun pdfSatelliteHelper_detectsFrancePortugalAndOutside() {
+        assertTrue(com.example.data.pdf.PdfSatelliteMapHelper.isInsideFranceCoverage(43.14, 43.18, -1.26, -1.20))
+        assertTrue(com.example.data.pdf.PdfSatelliteMapHelper.isInsidePortugalCoverage(41.12, 41.18, -8.65, -8.58))
+        assertFalse(com.example.data.pdf.PdfSatelliteMapHelper.isInsideSpainCoverage(52.20, 52.25, 21.00, 21.05))
+        assertFalse(com.example.data.pdf.PdfSatelliteMapHelper.isInsideFranceCoverage(52.20, 52.25, 21.00, 21.05))
+        assertFalse(com.example.data.pdf.PdfSatelliteMapHelper.isInsidePortugalCoverage(52.20, 52.25, 21.00, 21.05))
+    }
 }

@@ -2190,34 +2190,7 @@ object PdfExporter {
             }
         }
 
-        val urls = listOf(
-            "https://tile.openstreetmap.org/$zoom/$x/$y.png"
-        )
-
-        for (urlString in urls) {
-            try {
-                val url = URL(urlString)
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 1500
-                conn.readTimeout = 2000
-                conn.setRequestProperty("User-Agent", "Ultreia/2.0 (Android)")
-                if (conn.responseCode == 200) {
-                    val input = conn.inputStream
-                    val bytes = input.readBytes()
-                    input.close()
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bmp != null) {
-                        try {
-                            tileFile.writeBytes(bytes)
-                        } catch (_: Exception) {}
-                        tileMemoryCache[cacheKey] = bmp
-                        return bmp
-                    }
-                }
-            } catch (_: Exception) {
-                // Si la conexión falla o tarda, saltar de inmediato para no demorar la exportación
-            }
-        }
+        // No usar tile.openstreetmap.org masivamente para PDF; usar esquema 2D local si no hay satélite
         return null
     }
 
@@ -2236,28 +2209,7 @@ object PdfExporter {
             }
         }
 
-        val urls = listOf(
-            "https://tile.openstreetmap.org/$zoom/$x/$y.png"
-        )
-
-        for (urlString in urls) {
-            try {
-                val url = URL(urlString)
-                val conn = url.openConnection() as HttpURLConnection
-                conn.connectTimeout = 1800
-                conn.readTimeout = 2500
-                conn.setRequestProperty("User-Agent", "Ultreia/2.0 (Android)")
-                if (conn.responseCode == 200) {
-                    val bytes = conn.inputStream.use { it.readBytes() }
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bmp != null) {
-                        try { tileFile.writeBytes(bytes) } catch (_: Exception) {}
-                        tileMemoryCache[cacheKey] = bmp
-                        return bmp
-                    }
-                }
-            } catch (_: Exception) {}
-        }
+        // No usar tile.openstreetmap.org masivamente para PDF
         return null
     }
 
@@ -3460,7 +3412,7 @@ object PdfExporter {
                     val equivScale = (scaleMetersToPx * metersPerTilePx).toFloat()
                     drawGraphicScaleBar(canvas, mapRect, (bbMinLat + bbMaxLat) / 2.0, zoom, equivScale)
                     drawCompassRose(canvas, mapRect)
-                    drawPrintBadge(canvas, mapRect, satResult?.attribution ?: PdfSatelliteMapHelper.ATTRIBUTION_OSM)
+                    drawPrintBadge(canvas, mapRect, satResult?.attribution ?: PdfSatelliteMapHelper.ATTRIBUTION_OUTSIDE_STREET)
                     canvas.restore()
 
                     val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
