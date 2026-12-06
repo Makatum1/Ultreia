@@ -945,20 +945,6 @@ fun InteractiveMapScreen(
                 Icon(Icons.Default.MyLocation, contentDescription = "Mi Ubicación")
             }
 
-            // Botón Ajustar a la ruta completa
-            SmallFloatingActionButton(
-                onClick = {
-                    webViewRef?.evaluateJavascript("window.ultreiaFitRoute();", null)
-                },
-                containerColor = MaterialTheme.colorScheme.surface,
-                contentColor = CaminoBlue,
-                modifier = Modifier
-                    .shadow(4.dp, CircleShape)
-                    .testTag("btn_fit_route")
-            ) {
-                Icon(Icons.Default.FitScreen, contentDescription = "Ajustar a la ruta")
-            }
-
             // Controles de Zoom (+ / -)
             SmallFloatingActionButton(
                 onClick = {
