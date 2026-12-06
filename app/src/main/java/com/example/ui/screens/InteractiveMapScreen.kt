@@ -1004,27 +1004,6 @@ fun InteractiveMapScreen(
                             }
                         )
                     }
-                    HorizontalDivider()
-                    DropdownMenuItem(
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = showLabels, onCheckedChange = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Etiquetas y nombres")
-                            }
-                        },
-                        onClick = { showLabels = !showLabels }
-                    )
-                    DropdownMenuItem(
-                        text = {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = showTrails, onCheckedChange = null)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Senderos y caminos")
-                            }
-                        },
-                        onClick = { showTrails = !showTrails }
-                    )
                 }
             }
 

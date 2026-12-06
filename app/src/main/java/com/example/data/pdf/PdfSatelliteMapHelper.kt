@@ -318,10 +318,10 @@ object PdfSatelliteMapHelper {
         if (points.isEmpty()) return
 
         val targetLabels = when {
-            totalKm <= 25.0 -> 5
-            totalKm <= 80.0 -> 6
-            totalKm <= 250.0 -> 7
-            else -> 8
+            totalKm <= 25.0 -> 10
+            totalKm <= 80.0 -> 12
+            totalKm <= 250.0 -> 14
+            else -> 16
         }
 
         occupiedRects.add(RectF(bounds.right - 38f, bounds.top, bounds.right, bounds.top + 38f))
@@ -341,8 +341,17 @@ object PdfSatelliteMapHelper {
             }
         }
 
-        val nearTowns = TownCoordinates.findTownsNearPoints(points, maxDistKm = 6.0, maxCount = 20)
+        val nearTowns = TownCoordinates.findTownsNearPoints(points, maxDistKm = 20.0, maxCount = 30)
         for ((name, coord) in nearTowns) {
+            candidates.putIfAbsent(name.trim(), coord)
+        }
+
+        val minPtLat = points.minOf { it.lat } - 0.35
+        val maxPtLat = points.maxOf { it.lat } + 0.35
+        val minPtLon = points.minOf { it.lon } - 0.45
+        val maxPtLon = points.maxOf { it.lon } + 0.45
+        val areaTowns = TownCoordinates.findTownsInBounds(minPtLat, maxPtLat, minPtLon, maxPtLon, maxCount = 35)
+        for ((name, coord) in areaTowns) {
             candidates.putIfAbsent(name.trim(), coord)
         }
 

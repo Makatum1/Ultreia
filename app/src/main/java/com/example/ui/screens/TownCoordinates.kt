@@ -681,6 +681,33 @@ object TownCoordinates {
         }
         return result
     }
+
+    /**
+     * Devuelve localidades y ciudades conocidas dentro del rectángulo visible del mapa.
+     */
+    fun findTownsInBounds(
+        minLat: Double,
+        maxLat: Double,
+        minLon: Double,
+        maxLon: Double,
+        maxCount: Int = 35
+    ): List<Pair<String, Pair<Double, Double>>> {
+        val result = mutableListOf<Pair<String, Pair<Double, Double>>>()
+        val seenCoords = mutableSetOf<Pair<Double, Double>>()
+        for ((name, coord) in COORDINATES) {
+            val cLat = coord.first
+            val cLon = coord.second
+            if (cLat in minLat..maxLat && cLon in minLon..maxLon) {
+                val coordKey = Pair((cLat * 1000).toInt() / 1000.0, (cLon * 1000).toInt() / 1000.0)
+                if (!seenCoords.add(coordKey)) continue
+                val formattedName = name.split(" ")
+                    .joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+                result.add(Pair(formattedName, coord))
+                if (result.size >= maxCount) break
+            }
+        }
+        return result
+    }
 }
 
 /**
