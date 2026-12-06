@@ -1,25 +1,31 @@
 ﻿package com.example.ui.screens
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.location.Location
 import android.location.LocationManager
-import android.os.Handler
-import android.os.Looper
-import android.webkit.JavascriptInterface
-import android.webkit.WebSettings
-import android.webkit.WebView
 import android.widget.Toast
-import com.example.data.ai.AiSecurityManager
-import org.json.JSONArray
-import org.json.JSONObject
+import org.osmdroid.config.Configuration
+import org.osmdroid.events.MapEventsReceiver
+import org.osmdroid.tileprovider.tilesource.ITileSource
+import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.util.BoundingBox
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.util.MapTileIndex
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.Polyline
+import org.osmdroid.views.overlay.mylocation.GpsMyLocationProvider
+import org.osmdroid.views.overlay.mylocation.MyLocationNewOverlay
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -285,7 +291,6 @@ fun InteractiveMapScreen(
 
     fun tr(key: String, fallback: String): String = viewModel?.string(key) ?: fallback
 
-    val geoapifyKey = remember { AiSecurityManager.getEmbeddedGeoapifyApiKey().orEmpty() }
     val isDarkTheme = isSystemInDarkTheme()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -309,16 +314,126 @@ fun InteractiveMapScreen(
     var currentLayer by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MapLayerType.ROADMAP) }
     var showLabels by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     var showTrails by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
-    var mapLoadError by remember { mutableStateOf<String?>(null) }
-    var isMapStyleLoading by remember { mutableStateOf(true) }
-    var styleReloadTrigger by remember { mutableIntStateOf(0) }
 
-    // Referencia al WebView del mapa y su estado listo
-    var webViewRef by remember { mutableStateOf<WebView?>(null) }
-    var isWebMapReady by remember { mutableStateOf(false) }
+    val systemLanguageTag = remember {
+        val loc = Locale.getDefault()
+        if (loc.toLanguageTag().isNotBlank()) loc.toLanguageTag() else "es-ES"
+    }
 
-    fun centerWebMapOnUser() {
-        val wv = webViewRef ?: return
+    val googleRoadmapTileSource = remember(systemLanguageTag) {
+        object : OnlineTileSourceBase(
+            "GoogleRoadmap",
+            0, 20, 256, ".png",
+            arrayOf(
+                "https://mt0.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
+                "https://mt1.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
+                "https://mt2.google.com/vt/lyrs=m&hl=$systemLanguageTag&",
+                "https://mt3.google.com/vt/lyrs=m&hl=$systemLanguageTag&"
+            )
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                val zoom = MapTileIndex.getZoom(pMapTileIndex)
+                val x = MapTileIndex.getX(pMapTileIndex)
+                val y = MapTileIndex.getY(pMapTileIndex)
+                return "${baseUrl}x=$x&y=$y&z=$zoom"
+            }
+        }
+    }
+
+    val ignBaseTileSource = remember {
+        object : OnlineTileSourceBase(
+            "IgnBase",
+            0, 20, 256, ".png",
+            arrayOf("https://www.ign.es/wmts/ign-base?")
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                val zoom = MapTileIndex.getZoom(pMapTileIndex)
+                val x = MapTileIndex.getX(pMapTileIndex)
+                val y = MapTileIndex.getY(pMapTileIndex)
+                return "${baseUrl}SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=IGNBaseTodo&STYLE=default&FORMAT=image/png&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX=$zoom&TILEROW=$y&TILECOL=$x"
+            }
+        }
+    }
+
+    val googleSatelliteTileSource = remember(systemLanguageTag) {
+        object : OnlineTileSourceBase(
+            "GoogleSatelliteHybrid",
+            0, 20, 256, ".png",
+            arrayOf(
+                "https://mt0.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
+                "https://mt1.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
+                "https://mt2.google.com/vt/lyrs=y&hl=$systemLanguageTag&",
+                "https://mt3.google.com/vt/lyrs=y&hl=$systemLanguageTag&"
+            )
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                val zoom = MapTileIndex.getZoom(pMapTileIndex)
+                val x = MapTileIndex.getX(pMapTileIndex)
+                val y = MapTileIndex.getY(pMapTileIndex)
+                return "${baseUrl}x=$x&y=$y&z=$zoom"
+            }
+        }
+    }
+
+    val googleTerrainTileSource = remember(systemLanguageTag) {
+        object : OnlineTileSourceBase(
+            "GoogleTerrain",
+            0, 20, 256, ".png",
+            arrayOf(
+                "https://mt0.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
+                "https://mt1.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
+                "https://mt2.google.com/vt/lyrs=p&hl=$systemLanguageTag&",
+                "https://mt3.google.com/vt/lyrs=p&hl=$systemLanguageTag&"
+            )
+        ) {
+            override fun getTileURLString(pMapTileIndex: Long): String {
+                val zoom = MapTileIndex.getZoom(pMapTileIndex)
+                val x = MapTileIndex.getX(pMapTileIndex)
+                val y = MapTileIndex.getY(pMapTileIndex)
+                return "${baseUrl}x=$x&y=$y&z=$zoom"
+            }
+        }
+    }
+
+    val activeTileSource: ITileSource = when (currentLayer) {
+        MapLayerType.ROADMAP -> googleRoadmapTileSource
+        MapLayerType.IGN_BASE -> ignBaseTileSource
+        MapLayerType.HYBRID -> googleSatelliteTileSource
+        MapLayerType.TERRAIN -> googleTerrainTileSource
+    }
+
+    var osmMapViewRef by remember { mutableStateOf<MapView?>(null) }
+    var myLocationOverlayRef by remember { mutableStateOf<MyLocationNewOverlay?>(null) }
+    var lastFittedSignature by remember { mutableStateOf<String?>(null) }
+
+    fun fitOsmPoints(map: MapView?, pts: List<LatLng>, animate: Boolean = true) {
+        if (map == null || pts.isEmpty()) return
+        val geoPoints = pts.map { GeoPoint(it.latitude, it.longitude) }
+        val action = Runnable {
+            if (geoPoints.size == 1) {
+                if (animate) map.controller.animateTo(geoPoints.first(), 13.0, 450L)
+                else {
+                    map.controller.setZoom(13.0)
+                    map.controller.setCenter(geoPoints.first())
+                }
+            } else {
+                val box = BoundingBox.fromGeoPoints(geoPoints)
+                if (box.latNorth - box.latSouth < 0.0005 && box.lonEast - box.lonWest < 0.0005) {
+                    if (animate) map.controller.animateTo(geoPoints.first(), 13.0, 450L)
+                    else {
+                        map.controller.setZoom(13.0)
+                        map.controller.setCenter(geoPoints.first())
+                    }
+                } else {
+                    map.zoomToBoundingBox(box, animate, 110)
+                }
+            }
+        }
+        if (map.width > 0 && map.height > 0) action.run() else map.post(action)
+    }
+
+    fun centerOsmMapOnUser() {
+        val map = osmMapViewRef ?: return
         val fineGranted = ContextCompat.checkSelfPermission(
             context, Manifest.permission.ACCESS_FINE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
@@ -326,6 +441,20 @@ fun InteractiveMapScreen(
             context, Manifest.permission.ACCESS_COARSE_LOCATION
         ) == PackageManager.PERMISSION_GRANTED
         if (!fineGranted && !coarseGranted) return
+
+        val locOverlay = myLocationOverlayRef ?: MyLocationNewOverlay(GpsMyLocationProvider(context), map).also {
+            it.enableMyLocation()
+            myLocationOverlayRef = it
+            if (!map.overlays.contains(it)) {
+                map.overlays.add(it)
+            }
+        }
+        locOverlay.enableMyLocation()
+        val overlayLoc = locOverlay.myLocation
+        if (overlayLoc != null) {
+            map.controller.animateTo(overlayLoc, 14.5, 450L)
+            return
+        }
         try {
             val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
             val providers = listOf(
@@ -337,10 +466,7 @@ fun InteractiveMapScreen(
                 try { lm?.getLastKnownLocation(provider) } catch (_: SecurityException) { null }
             }.maxByOrNull { it.time }
             if (bestLoc != null) {
-                wv.evaluateJavascript(
-                    "window.ultreiaSetUserLocation(${bestLoc.latitude}, ${bestLoc.longitude})",
-                    null
-                )
+                map.controller.animateTo(GeoPoint(bestLoc.latitude, bestLoc.longitude), 14.5, 450L)
             } else {
                 Toast.makeText(context, "Ubicación no disponible aún. Activa el GPS.", Toast.LENGTH_SHORT).show()
             }
@@ -356,7 +482,7 @@ fun InteractiveMapScreen(
         val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
                 perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
         if (granted) {
-            centerWebMapOnUser()
+            centerOsmMapOnUser()
         } else {
             Toast.makeText(context, "Permiso de ubicación denegado", Toast.LENGTH_SHORT).show()
         }
@@ -449,168 +575,162 @@ fun InteractiveMapScreen(
     val satelliteOutsideCoverage = false
     val effectiveLayer = currentLayer
 
-    val stageLookup = remember(stageItems) {
-        stageItems.associate { it.stage.id to it.stage }
-    }
-    val currentStageLookup by rememberUpdatedState(stageLookup)
-    val mainHandler = remember { Handler(Looper.getMainLooper()) }
-
-    val stagesJsonPayload = remember(stageItems, mapScopeMode) {
-        val strokePx = if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) 5.2 else 4.4
-        val arr = JSONArray()
-        stageItems.forEach { item ->
-            val ptsArr = JSONArray()
-            item.points.forEach { pt ->
-                ptsArr.put(JSONArray().put(pt.latitude).put(pt.longitude))
-            }
-            val labelText = if (item.stage.title.isNotBlank()) {
-                "${item.stage.dayNumber}. ${item.stage.title}"
-            } else {
-                "Etapa ${item.stage.dayNumber}"
-            }
-            arr.put(
-                JSONObject()
-                    .put("stageId", item.stage.id)
-                    .put("dayNumber", item.stage.dayNumber)
-                    .put("label", labelText)
-                    .put("colorHex", item.colorHex)
-                    .put("hasGpx", item.hasGpx)
-                    .put("strokePx", strokePx)
-                    .put("points", ptsArr)
-            )
-        }
-        arr.toString()
-    }
-
-    // Cambiar capa base cuando cambia la selección o se pulsa Reintentar
-    LaunchedEffect(isWebMapReady, effectiveLayer, styleReloadTrigger) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        if (!isWebMapReady) return@LaunchedEffect
-        mapLoadError = null
-        isMapStyleLoading = true
-        val js = "window.ultreiaSetLayer(${JSONObject.quote(effectiveLayer.name)}, ${JSONObject.quote(geoapifyKey)}, $showLabels);"
-        wv.evaluateJavascript(js, null)
-        kotlinx.coroutines.delay(1500)
-        isMapStyleLoading = false
-    }
-
-    LaunchedEffect(isWebMapReady, showLabels) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        if (!isWebMapReady) return@LaunchedEffect
-        wv.evaluateJavascript("window.ultreiaSetLabelsVisible($showLabels);", null)
-    }
-
-    LaunchedEffect(isWebMapReady, showTrails) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        if (!isWebMapReady) return@LaunchedEffect
-        wv.evaluateJavascript("window.ultreiaSetTrailsVisible($showTrails);", null)
-    }
-
-    LaunchedEffect(isWebMapReady, stagesJsonPayload) {
-        val wv = webViewRef ?: return@LaunchedEffect
-        if (!isWebMapReady) return@LaunchedEffect
-        wv.evaluateJavascript("window.ultreiaSetStages($stagesJsonPayload, true, true);", null)
+    val stageSignature = remember(stageItems, mapScopeMode) {
+        "${mapScopeMode.name}:" + stageItems.joinToString(",") { "${it.stage.id}:${it.points.size}" }
     }
 
     Box(
         modifier = modifier.fillMaxSize()
     ) {
-        DisposableEffect(lifecycleOwner, webViewRef) {
-            val wv = webViewRef
-            if (wv == null) {
+        DisposableEffect(lifecycleOwner, osmMapViewRef) {
+            val mv = osmMapViewRef
+            if (mv == null) {
                 onDispose { }
             } else {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
-                        Lifecycle.Event.ON_RESUME -> wv.onResume()
-                        Lifecycle.Event.ON_PAUSE -> wv.onPause()
+                        Lifecycle.Event.ON_RESUME -> mv.onResume()
+                        Lifecycle.Event.ON_PAUSE -> mv.onPause()
                         else -> {}
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(observer)
-                    wv.destroy()
+                    mv.onPause()
+                    mv.onDetach()
                 }
             }
         }
 
-        // Seguridad: nunca dejar el indicador de carga fijo más de 2 segundos
-        LaunchedEffect(Unit) {
-            kotlinx.coroutines.delay(2000)
-            isMapStyleLoading = false
-        }
-
-        // MAPA INTERACTIVO LEAFLET EN WEBVIEW CON CACHÉ PERSISTENTE EN DISCO (80 MB)
+        // MAPA NATIVO OSMDROID CON CACHÉ PERSISTENTE EN EL TELÉFONO
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
-                .testTag("maplibre_map_view"),
+                .testTag("osmdroid_map_view"),
             factory = { ctx ->
-                @SuppressLint("SetJavaScriptEnabled")
-                val wv = WebView(ctx).apply {
-                    layoutParams = android.view.ViewGroup.LayoutParams(
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
-                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
-                    )
-                    setBackgroundColor(android.graphics.Color.parseColor("#E9EEF4"))
-                    settings.javaScriptEnabled = true
-                    settings.domStorageEnabled = true
-                    settings.cacheMode = WebSettings.LOAD_DEFAULT
-                    settings.setSupportZoom(true)
-                    settings.builtInZoomControls = false
-                    settings.displayZoomControls = false
-                    webViewClient = MapTileCacheHelper.createWebViewClient(ctx)
-                    addJavascriptInterface(
-                        UltreiaWebMapBridge(
-                            onReady = {
-                                mainHandler.post {
-                                    isWebMapReady = true
-                                    isMapStyleLoading = false
+                val prefs = ctx.getSharedPreferences("osmdroid_prefs", Context.MODE_PRIVATE)
+                Configuration.getInstance().load(ctx.applicationContext, prefs)
+                Configuration.getInstance().userAgentValue =
+                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 UltreiaApp/1.0"
+                Configuration.getInstance().tileFileSystemCacheMaxBytes = 80L * 1024L * 1024L
+                Configuration.getInstance().tileFileSystemCacheTrimBytes = 70L * 1024L * 1024L
+
+                MapView(ctx).apply {
+                    setTileSource(activeTileSource)
+                    setMultiTouchControls(true)
+                    isTilesScaledToDpi = true
+                    zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                    controller.setZoom(7.0)
+                    controller.setCenter(GeoPoint(42.88, -7.50))
+                    osmMapViewRef = this
+                }
+            },
+            update = { map ->
+                osmMapViewRef = map
+                if (map.tileProvider.tileSource?.name() != activeTileSource.name()) {
+                    map.setTileSource(activeTileSource)
+                }
+
+                map.overlays.clear()
+
+                val tapOverlay = MapEventsOverlay(object : MapEventsReceiver {
+                    override fun singleTapConfirmedHelper(p: GeoPoint?): Boolean {
+                        if (selectedDetailStage != null) {
+                            selectedDetailStage = null
+                            return true
+                        }
+                        return false
+                    }
+
+                    override fun longPressHelper(p: GeoPoint?): Boolean = false
+                })
+                map.overlays.add(tapOverlay)
+
+                val strokePx = if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) 7.5f else 6.0f
+                if (showTrails) {
+                    stageItems.forEach { item ->
+                        if (item.points.size >= 2) {
+                            val geoPts = item.points.map { GeoPoint(it.latitude, it.longitude) }
+                            val halo = Polyline(map).apply {
+                                setPoints(geoPts)
+                                outlinePaint.apply {
+                                    color = android.graphics.Color.WHITE
+                                    strokeWidth = strokePx + 5f
+                                    style = Paint.Style.STROKE
+                                    strokeCap = Paint.Cap.ROUND
+                                    strokeJoin = Paint.Join.ROUND
+                                    isAntiAlias = true
                                 }
-                            },
-                            onTileOk = {
-                                mainHandler.post {
-                                    isMapStyleLoading = false
-                                    if (mapLoadError != null) {
-                                        mapLoadError = null
+                                infoWindow = null
+                            }
+                            map.overlays.add(halo)
+
+                            val routeLine = Polyline(map).apply {
+                                setPoints(geoPts)
+                                outlinePaint.apply {
+                                    color = try {
+                                        android.graphics.Color.parseColor(item.colorHex)
+                                    } catch (_: Exception) {
+                                        android.graphics.Color.rgb(37, 99, 235)
+                                    }
+                                    strokeWidth = strokePx
+                                    style = Paint.Style.STROKE
+                                    strokeCap = Paint.Cap.ROUND
+                                    strokeJoin = Paint.Join.ROUND
+                                    isAntiAlias = true
+                                    if (!item.hasGpx) {
+                                        pathEffect = DashPathEffect(floatArrayOf(22f, 14f), 0f)
                                     }
                                 }
-                            },
-                            onTileFail = { message ->
-                                mainHandler.post {
-                                    isMapStyleLoading = false
-                                    mapLoadError = message.ifBlank {
-                                        "No se pudo cargar el mapa base (${currentLayer.label})."
-                                    }
-                                }
-                            },
-                            onStageTap = { stageId ->
-                                mainHandler.post {
-                                    currentStageLookup[stageId]?.let { clicked ->
-                                        selectedDetailStage = clicked
-                                    }
+                                infoWindow = null
+                                setOnClickListener { _, _, _ ->
+                                    selectedDetailStage = item.stage
+                                    true
                                 }
                             }
-                        ),
-                        "UltreiaMapBridge"
-                    )
-                    val mapHtml = try {
-                        ctx.assets.open("leaflet/map.html").bufferedReader().use { it.readText() }
-                    } catch (_: Exception) {
-                        ""
-                    }
-                    if (mapHtml.isNotBlank()) {
-                        loadDataWithBaseURL("https://appassets.ultreia.local/", mapHtml, "text/html", "UTF-8", null)
-                    } else {
-                        loadUrl("https://appassets.ultreia.local/leaflet/map.html")
+                            map.overlays.add(routeLine)
+                        }
                     }
                 }
-                webViewRef = wv
-                wv
-            },
-            update = { wv ->
-                webViewRef = wv
+
+                stageItems.forEach { item ->
+                    val first = item.points.firstOrNull() ?: return@forEach
+                    val marker = Marker(map).apply {
+                        position = GeoPoint(first.latitude, first.longitude)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = createStageMarkerDrawable(context, item.stage.dayNumber, item.colorHex)
+                        if (showLabels) {
+                            title = if (item.stage.title.isNotBlank()) {
+                                "${item.stage.dayNumber}. ${item.stage.title}"
+                            } else {
+                                "Etapa ${item.stage.dayNumber}"
+                            }
+                        } else {
+                            infoWindow = null
+                        }
+                        setOnMarkerClickListener { _, _ ->
+                            selectedDetailStage = item.stage
+                            true
+                        }
+                    }
+                    map.overlays.add(marker)
+                }
+
+                myLocationOverlayRef?.let { locOverlay ->
+                    if (!map.overlays.contains(locOverlay)) {
+                        map.overlays.add(locOverlay)
+                    }
+                }
+
+                if (lastFittedSignature != stageSignature) {
+                    lastFittedSignature = stageSignature
+                    val allPts = stageItems.flatMap { it.points }
+                    if (allPts.isNotEmpty()) {
+                        fitOsmPoints(map, allPts, animate = false)
+                    }
+                }
+                map.invalidate()
             }
         )
 
@@ -928,7 +1048,7 @@ fun InteractiveMapScreen(
                     ) == PackageManager.PERMISSION_GRANTED
 
                     if (fineGranted || coarseGranted) {
-                        centerWebMapOnUser()
+                        centerOsmMapOnUser()
                     } else {
                         locationPermissionLauncher.launch(
                             arrayOf(
@@ -950,7 +1070,7 @@ fun InteractiveMapScreen(
             // Controles de Zoom (+ / -)
             SmallFloatingActionButton(
                 onClick = {
-                    webViewRef?.evaluateJavascript("window.ultreiaZoomIn();", null)
+                    osmMapViewRef?.controller?.zoomIn()
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = CaminoBlue,
@@ -963,7 +1083,7 @@ fun InteractiveMapScreen(
 
             SmallFloatingActionButton(
                 onClick = {
-                    webViewRef?.evaluateJavascript("window.ultreiaZoomOut();", null)
+                    osmMapViewRef?.controller?.zoomOut()
                 },
                 containerColor = MaterialTheme.colorScheme.surface,
                 contentColor = CaminoBlue,
@@ -975,109 +1095,25 @@ fun InteractiveMapScreen(
             }
         }
 
-        // Indicador ligero mientras carga el mapa base + avisos de error/cobertura/sin ubicación
-        if (isMapStyleLoading || mapLoadError != null || unlocatedStageLabels.isNotEmpty() || satelliteOutsideCoverage) {
+        // Aviso ligero si hay etapas sin ubicación
+        if (unlocatedStageLabels.isNotEmpty()) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 10.dp, end = 64.dp, bottom = 108.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                if (isMapStyleLoading && mapLoadError == null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(8.dp),
-                        shadowElevation = 2.dp
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
-                            Text(
-                                text = "Cargando ${effectiveLayer.label}...",
-                                fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-                if (mapLoadError != null) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f),
-                        shape = RoundedCornerShape(10.dp),
-                        shadowElevation = 4.dp
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Text(
-                                text = "Mapa base no disponible (${currentLayer.label}): ${mapLoadError ?: ""}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                maxLines = 3,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                TextButton(
-                                    onClick = {
-                                        mapLoadError = null
-                                        styleReloadTrigger++
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text("Reintentar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                                if (currentLayer != MapLayerType.IGN_BASE) {
-                                    TextButton(
-                                        onClick = {
-                                            mapLoadError = null
-                                            currentLayer = MapLayerType.IGN_BASE
-                                        },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                    ) {
-                                        Text("Usar Callejero IGN", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                TextButton(
-                                    onClick = { showLayersMenu = true },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
-                                ) {
-                                    Text("Capas", fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-                    }
-                }
-                if (satelliteOutsideCoverage) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(8.dp),
-                        shadowElevation = 2.dp
-                    ) {
-                        Text(
-                            text = "Satélite solo en España, Francia y Portugal. Mostrando callejero.",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-                if (unlocatedStageLabels.isNotEmpty()) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(8.dp),
-                        shadowElevation = 2.dp
-                    ) {
-                        Text(
-                            text = "${unlocatedStageLabels.size} sin ubicación (sin GPX ni pueblo conocido)",
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
-                    }
+                Surface(
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                    shape = RoundedCornerShape(8.dp),
+                    shadowElevation = 2.dp
+                ) {
+                    Text(
+                        text = "${unlocatedStageLabels.size} sin ubicación (sin GPX ni pueblo conocido)",
+                        fontSize = 10.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
             }
         }
@@ -1226,10 +1262,7 @@ fun InteractiveMapScreen(
                                         } else emptyList()
                                     }
                                     if (points.isNotEmpty()) {
-                                        val ptsArr = JSONArray().apply {
-                                            points.forEach { pt -> put(JSONArray().put(pt.latitude).put(pt.longitude)) }
-                                        }
-                                        webViewRef?.evaluateJavascript("window.ultreiaFitPoints($ptsArr);", null)
+                                        fitOsmPoints(osmMapViewRef, points, animate = true)
                                     }
                                 },
                                 shape = RoundedCornerShape(8.dp)
@@ -1381,10 +1414,7 @@ fun InteractiveMapScreen(
                                             } else emptyList()
                                         }
                                         if (pts.isNotEmpty()) {
-                                            val ptsArr = JSONArray().apply {
-                                                pts.forEach { pt -> put(JSONArray().put(pt.latitude).put(pt.longitude)) }
-                                            }
-                                            webViewRef?.evaluateJavascript("window.ultreiaFitPoints($ptsArr);", null)
+                                            fitOsmPoints(osmMapViewRef, pts, animate = true)
                                         }
                                     } else {
                                         selectedStageIds = setOf(stg.id)
@@ -1524,24 +1554,4 @@ fun InteractiveMapScreen(
             }
         }
     }
-}
-
-@androidx.annotation.Keep
-private class UltreiaWebMapBridge(
-    private val onReady: () -> Unit,
-    private val onTileOk: () -> Unit,
-    private val onTileFail: (String) -> Unit,
-    private val onStageTap: (Long) -> Unit
-) {
-    @JavascriptInterface
-    fun onMapReady() = onReady()
-
-    @JavascriptInterface
-    fun onTileLoaded() = onTileOk()
-
-    @JavascriptInterface
-    fun onTileError(message: String) = onTileFail(message)
-
-    @JavascriptInterface
-    fun onStageClick(stageId: Long) = onStageTap(stageId)
 }
