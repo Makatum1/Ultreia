@@ -64,7 +64,6 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
-import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import java.util.Locale
@@ -281,8 +280,8 @@ fun InteractiveMapScreen(
 
     fun tr(key: String, fallback: String): String = viewModel?.string(key) ?: fallback
 
-    // Inicializar MapLibre una vez por composición
-    remember(context) { MapLibre.getInstance(context) }
+    // Inicializar MapLibre con applicationContext
+    remember(context) { MapLibre.getInstance(context.applicationContext) }
     val isDarkTheme = isSystemInDarkTheme()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -493,18 +492,33 @@ fun InteractiveMapScreen(
     Box(
         modifier = modifier.fillMaxSize()
     ) {
-        // Ciclo de vida de MapLibre MapView (addObserver ya reproduce ON_START/ON_RESUME sin duplicar llamadas)
+        // Vigilar si getMapAsync no responde en 3,5 segundos para nunca dejar la pantalla muda
+        LaunchedEffect(mapViewRef) {
+            if (mapViewRef != null && mapLibreMapRef == null) {
+                kotlinx.coroutines.delay(3500)
+                if (mapLibreMapRef == null) {
+                    mapLoadError = "No se pudo inicializar el motor del mapa (getMapAsync sin respuesta)."
+                }
+            }
+        }
+
+        // Ciclo de vida de MapLibre MapView sin llamadas duplicadas a onStart/onResume
         DisposableEffect(lifecycleOwner, mapViewRef) {
             val mv = mapViewRef
             if (mv == null) {
                 onDispose { }
             } else {
+                var isStarted = false
+                var isResumed = false
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
-                        Lifecycle.Event.ON_START -> mv.onStart()
-                        Lifecycle.Event.ON_RESUME -> mv.onResume()
-                        Lifecycle.Event.ON_PAUSE -> mv.onPause()
-                        Lifecycle.Event.ON_STOP -> mv.onStop()
+                        Lifecycle.Event.ON_START -> if (!isStarted) { mv.onStart(); isStarted = true }
+                        Lifecycle.Event.ON_RESUME -> {
+                            if (!isStarted) { mv.onStart(); isStarted = true }
+                            if (!isResumed) { mv.onResume(); isResumed = true }
+                        }
+                        Lifecycle.Event.ON_PAUSE -> if (isResumed) { mv.onPause(); isResumed = false }
+                        Lifecycle.Event.ON_STOP -> if (isStarted) { mv.onStop(); isStarted = false }
                         Lifecycle.Event.ON_DESTROY -> mv.onDestroy()
                         else -> {}
                     }
@@ -512,23 +526,24 @@ fun InteractiveMapScreen(
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(observer)
-                    mv.onPause()
-                    mv.onStop()
+                    if (isResumed) mv.onPause()
+                    if (isStarted) mv.onStop()
                     mv.onDestroy()
                 }
             }
         }
 
-        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + MAPLIBRE (TEXTURE MODE PARA COMPOSICIÓN FIABLE)
+        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + MAPLIBRE (LAYOUT EXPLICITO MATCH_PARENT)
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("maplibre_map_view"),
             factory = { ctx ->
-                val options = MapLibreMapOptions.createFromAttributes(ctx).apply {
-                    textureMode(true)
-                }
-                MapView(ctx, options).apply {
+                MapView(ctx).apply {
+                    layoutParams = android.view.ViewGroup.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                     onCreate(null)
                     addOnDidFailLoadingMapListener { errorMsg ->
                         mapLoadError = errorMsg.ifBlank {
