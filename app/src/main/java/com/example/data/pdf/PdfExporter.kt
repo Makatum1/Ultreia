@@ -2758,9 +2758,6 @@ object PdfExporter {
             targetH = bounds.height().toInt()
         )
         val mapBitmap = satResult.bitmap
-            ?: throw PdfSatelliteUnavailableException(
-                satResult.errorMessage ?: "No se pudo descargar la vista satélite para el PDF."
-            )
 
         // Proyección Mercator exacta EPSG:3857 coincidente con el BBOX del servicio WMS
         val padding = 16f
@@ -2788,17 +2785,21 @@ object PdfExporter {
         canvas.save()
         canvas.clipPath(clipPath)
 
-        // Fondo oscuro de soporte bajo satélite
-        val bgPaint = Paint().apply { color = Color.rgb(15, 23, 42) }
+        // Fondo de soporte si no hay bitmap remoto descargado
+        val bgPaint = Paint().apply {
+            color = if (mapBitmap != null) Color.rgb(15, 23, 42) else Color.rgb(233, 238, 244)
+        }
         canvas.drawRect(bounds, bgPaint)
 
-        // Fondo satélite 2D centrado y con proporción geográfica exacta 1:1
-        val mapDestRect = RectF(originX, originY, originX + actualW, originY + actualH)
-        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            isFilterBitmap = true
-            isDither = true
+        // Fondo cartográfico centrado y con proporción geográfica exacta 1:1
+        if (mapBitmap != null) {
+            val mapDestRect = RectF(originX, originY, originX + actualW, originY + actualH)
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                isFilterBitmap = true
+                isDither = true
+            }
+            canvas.drawBitmap(mapBitmap, null, mapDestRect, bmpPaint)
         }
-        canvas.drawBitmap(mapBitmap, null, mapDestRect, bmpPaint)
 
         fun projectX(lon: Double): Float {
             return originX + ((PdfSatelliteMapHelper.lonToMercatorX(lon) - mercMinX) * scaleMetersToPx).toFloat()
@@ -2941,9 +2942,6 @@ object PdfExporter {
             targetH = bounds.height().toInt()
         )
         val mapBitmap = satResult.bitmap
-            ?: throw PdfSatelliteUnavailableException(
-                satResult.errorMessage ?: "No se pudo descargar la vista satélite para el PDF."
-            )
 
         val padding = 16f
         val availW = (bounds.width() - 2 * padding).coerceAtLeast(10f)
@@ -2970,15 +2968,19 @@ object PdfExporter {
         canvas.save()
         canvas.clipPath(clipPath)
 
-        val bgPaint = Paint().apply { color = Color.rgb(15, 23, 42) }
+        val bgPaint = Paint().apply {
+            color = if (mapBitmap != null) Color.rgb(15, 23, 42) else Color.rgb(233, 238, 244)
+        }
         canvas.drawRect(bounds, bgPaint)
 
-        val mapDestRect = RectF(originX, originY, originX + actualW, originY + actualH)
-        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            isFilterBitmap = true
-            isDither = true
+        if (mapBitmap != null) {
+            val mapDestRect = RectF(originX, originY, originX + actualW, originY + actualH)
+            val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                isFilterBitmap = true
+                isDither = true
+            }
+            canvas.drawBitmap(mapBitmap, null, mapDestRect, bmpPaint)
         }
-        canvas.drawBitmap(mapBitmap, null, mapDestRect, bmpPaint)
 
         fun projectX(lon: Double): Float {
             return originX + ((PdfSatelliteMapHelper.lonToMercatorX(lon) - mercMinX) * scaleMetersToPx).toFloat()
@@ -3311,12 +3313,6 @@ object PdfExporter {
                             targetH = mapRect.height().toInt().coerceAtLeast(100)
                         )
                     } else null
-
-                    if (hasAnyGpxInZone && satResult?.bitmap == null) {
-                        throw PdfSatelliteUnavailableException(
-                            satResult?.errorMessage ?: "No se pudo descargar la vista satélite para el mapa PDF."
-                        )
-                    }
 
                     val zoom = calculateBestZoom(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, 2, 13, 49)
                     val mapBitmap = satResult?.bitmap ?: getHighResMapBitmap(
@@ -3773,13 +3769,17 @@ object PdfExporter {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 putExtra(Intent.EXTRA_SUBJECT, subject)
                 putExtra(Intent.EXTRA_TEXT, bodyText)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
 
             val chooserTitle = "Compartir: $title"
             val chooser = Intent.createChooser(intent, chooserTitle).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (context !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
             }
             context.startActivity(chooser)
         } catch (e: Exception) {

@@ -123,18 +123,18 @@ object PdfSatelliteMapHelper {
 
         val bboxStr = String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f", minX, minY, maxX, maxY)
 
-        // 1. Mapa cartográfico detallado con Geoapify (ciudades, carreteras, ríos, pueblos y relieve suave)
+        // 1. Mapa cartográfico detallado con Geoapify (ciudades, carreteras, ríos, pueblos y relieve suave) en JPEG rápido
         val geoKey = AiSecurityManager.getEmbeddedGeoapifyApiKey()
         if (!geoKey.isNullOrBlank()) {
             val geoW = reqW.coerceAtMost(960)
             val geoH = reqH.coerceAtMost(960)
-            val geoCacheKey = sha256Short("geo_bright_${bboxStr}_${geoW}x${geoH}")
+            val geoCacheKey = sha256Short("geo_bright_jpg_${bboxStr}_${geoW}x${geoH}")
             memoryCache[geoCacheKey]?.let { cached ->
                 if (!cached.isRecycled) return SatelliteMapResult(cached, "Geoapify © OpenMapTiles · Datos © OpenStreetMap")
             }
             val cacheDir = File(context.cacheDir, "satellite_wms")
             if (!cacheDir.exists()) cacheDir.mkdirs()
-            val geoCacheFile = File(cacheDir, "$geoCacheKey.png")
+            val geoCacheFile = File(cacheDir, "$geoCacheKey.jpg")
             if (geoCacheFile.exists() && geoCacheFile.length() > 1024L) {
                 val bmp = BitmapFactory.decodeFile(geoCacheFile.absolutePath)
                 if (bmp != null) {
@@ -144,7 +144,7 @@ object PdfSatelliteMapHelper {
             }
             val staticUrl = String.format(
                 Locale.US,
-                "https://maps.geoapify.com/v1/staticmap?style=osm-bright&width=%d&height=%d&area=rect:%.5f,%.5f,%.5f,%.5f&apiKey=%s",
+                "https://maps.geoapify.com/v1/staticmap?style=osm-bright&format=jpeg&width=%d&height=%d&area=rect:%.5f,%.5f,%.5f,%.5f&apiKey=%s",
                 geoW,
                 geoH,
                 minLon, minLat, maxLon, maxLat,
@@ -154,7 +154,7 @@ object PdfSatelliteMapHelper {
             if (staticBmp != null) {
                 try {
                     geoCacheFile.outputStream().use { out ->
-                        staticBmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                        staticBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
                     }
                 } catch (_: Exception) {}
                 memoryCache[geoCacheKey] = staticBmp
@@ -266,27 +266,30 @@ object PdfSatelliteMapHelper {
     }
 
     private fun downloadBitmapFromUrl(urlString: String): Pair<Bitmap, ByteArray>? {
-        return try {
-            val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 8000
-                setRequestProperty("User-Agent", USER_AGENT)
-            }
-            if (conn.responseCode == 200) {
-                val contentType = conn.contentType?.lowercase(Locale.ROOT) ?: ""
-                if (contentType.contains("xml") || contentType.contains("text")) {
-                    return null
+        repeat(2) { attempt ->
+            try {
+                val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 5000
+                    readTimeout = 8000
+                    setRequestProperty("User-Agent", USER_AGENT)
                 }
-                val bytes = conn.inputStream.use { it.readBytes() }
-                if (bytes.size < 1024) return null
-                val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-                bmp to bytes
-            } else {
-                null
+                if (conn.responseCode == 200) {
+                    val contentType = conn.contentType?.lowercase(Locale.ROOT) ?: ""
+                    if (!contentType.contains("xml") && !contentType.contains("text")) {
+                        val bytes = conn.inputStream.use { it.readBytes() }
+                        if (bytes.size >= 1024) {
+                            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                            if (bmp != null) return bmp to bytes
+                        }
+                    }
+                }
+            } catch (_: Exception) {
             }
-        } catch (_: Exception) {
-            null
+            if (attempt == 0) {
+                try { Thread.sleep(250) } catch (_: Exception) {}
+            }
         }
+        return null
     }
 
     /**
