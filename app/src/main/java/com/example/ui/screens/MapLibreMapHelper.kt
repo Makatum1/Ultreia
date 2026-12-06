@@ -33,8 +33,8 @@ import org.maplibre.geojson.Point
 enum class MapLayerType(val label: String, val iconDescription: String) {
     ROADMAP("Callejero", "OpenFreeMap Liberty (claro/oscuro automático)"),
     DARK("Oscuro", "OpenFreeMap Modo Oscuro"),
-    HYBRID("Satélite", "Satélite IGN PNOA (España) + Sentinel-2"),
-    TERRAIN("Relieve", "OpenTopoMap Topográfico"),
+    HYBRID("Satélite", "Satélite IGN PNOA + Sentinel-2 + etiquetas"),
+    TERRAIN("Relieve", "OpenTopoMap + Senderos Camino"),
     OSM("OpenStreetMap", "OpenStreetMap estándar")
 }
 
@@ -64,15 +64,7 @@ fun buildMapStyleForLayer(layer: MapLayerType, isDarkTheme: Boolean): Style.Buil
         }
         MapLayerType.DARK -> Style.Builder().fromUri(OPENFREEMAP_DARK_URL)
         MapLayerType.HYBRID -> Style.Builder().fromJson(buildSatelliteStyleJson())
-        MapLayerType.TERRAIN -> Style.Builder().fromJson(
-            buildSimpleRasterStyleJson(
-                sourceId = "opentopomap-src",
-                layerId = "opentopomap-layer",
-                tileUrl = "https://tile.opentopomap.org/{z}/{x}/{y}.png",
-                maxZoom = 17,
-                attribution = "© OpenStreetMap contributors, SRTM | © OpenTopoMap (CC-BY-SA)"
-            )
-        )
+        MapLayerType.TERRAIN -> Style.Builder().fromJson(buildTopoHikingStyleJson())
         MapLayerType.OSM -> Style.Builder().fromJson(
             buildSimpleRasterStyleJson(
                 sourceId = "osm-mapnik-src",
@@ -93,8 +85,8 @@ fun getAttributionTextForLayer(layer: MapLayerType, isDarkTheme: Boolean): Strin
             "OpenFreeMap © OpenMapTiles · Datos © OpenStreetMap"
         }
         MapLayerType.DARK -> "OpenFreeMap (Oscuro) © OpenMapTiles · Datos © OpenStreetMap"
-        MapLayerType.HYBRID -> "© Sistema Cartográfico Nacional (scne.es) IGN PNOA · Sentinel-2 cloudless by EOX (CC BY 4.0)"
-        MapLayerType.TERRAIN -> "© OpenStreetMap contributors, SRTM · © OpenTopoMap (CC BY-SA)"
+        MapLayerType.HYBRID -> "© Sistema Cartográfico Nacional (scne.es) IGN PNOA · Sentinel-2 EOX (CC BY 4.0) · © CARTO · © OpenStreetMap"
+        MapLayerType.TERRAIN -> "© OpenStreetMap, SRTM · © OpenTopoMap (CC BY-SA) · Waymarked Trails"
         MapLayerType.OSM -> "© OpenStreetMap contributors (ODbL)"
     }
 }
@@ -103,7 +95,7 @@ private fun buildSatelliteStyleJson(): String {
     return """
     {
       "version": 8,
-      "name": "Ultreia Satellite",
+      "name": "Ultreia Satellite Hybrid",
       "sources": {
         "eox-s2cloudless": {
           "type": "raster",
@@ -125,6 +117,24 @@ private fun buildSatelliteStyleJson(): String {
           "maxzoom": 20,
           "bounds": [-18.5, 27.4, 4.5, 43.9],
           "attribution": "© Sistema Cartográfico Nacional (scne.es) · IGN PNOA (CC BY 4.0)"
+        },
+        "waymarked-hiking": {
+          "type": "raster",
+          "tiles": [
+            "https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png"
+          ],
+          "tileSize": 256,
+          "minzoom": 0,
+          "maxzoom": 18
+        },
+        "carto-labels": {
+          "type": "raster",
+          "tiles": [
+            "https://basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}.png"
+          ],
+          "tileSize": 256,
+          "minzoom": 0,
+          "maxzoom": 19
         }
       },
       "layers": [
@@ -139,6 +149,61 @@ private fun buildSatelliteStyleJson(): String {
           "id": "ign-pnoa-layer",
           "type": "raster",
           "source": "ign-pnoa",
+          "minzoom": 0,
+          "maxzoom": 22
+        },
+        {
+          "id": "waymarked-hiking-layer",
+          "type": "raster",
+          "source": "waymarked-hiking",
+          "minzoom": 0,
+          "maxzoom": 22
+        },
+        {
+          "id": "carto-labels-layer",
+          "type": "raster",
+          "source": "carto-labels",
+          "minzoom": 0,
+          "maxzoom": 22
+        }
+      ]
+    }
+    """.trimIndent()
+}
+
+private fun buildTopoHikingStyleJson(): String {
+    return """
+    {
+      "version": 8,
+      "name": "Ultreia Topo Hiking",
+      "sources": {
+        "opentopomap-src": {
+          "type": "raster",
+          "tiles": ["https://tile.opentopomap.org/{z}/{x}/{y}.png"],
+          "tileSize": 256,
+          "minzoom": 0,
+          "maxzoom": 17
+        },
+        "waymarked-hiking": {
+          "type": "raster",
+          "tiles": ["https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png"],
+          "tileSize": 256,
+          "minzoom": 0,
+          "maxzoom": 18
+        }
+      },
+      "layers": [
+        {
+          "id": "opentopomap-layer",
+          "type": "raster",
+          "source": "opentopomap-src",
+          "minzoom": 0,
+          "maxzoom": 22
+        },
+        {
+          "id": "waymarked-hiking-layer",
+          "type": "raster",
+          "source": "waymarked-hiking",
           "minzoom": 0,
           "maxzoom": 22
         }

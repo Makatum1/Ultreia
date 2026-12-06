@@ -64,6 +64,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import java.util.Locale
@@ -447,9 +448,7 @@ fun InteractiveMapScreen(
     }
 
     Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(Color(0xFFF1F5F9))
+        modifier = modifier.fillMaxSize()
     ) {
         // Ciclo de vida de MapLibre MapView (pausa automáticamente cuando no está visible)
         DisposableEffect(lifecycleOwner, mapViewRef) {
@@ -457,6 +456,12 @@ fun InteractiveMapScreen(
             if (mv == null) {
                 onDispose { }
             } else {
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+                    mv.onStart()
+                }
+                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    mv.onResume()
+                }
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_START -> mv.onStart()
@@ -477,14 +482,22 @@ fun InteractiveMapScreen(
             }
         }
 
-        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + MAPLIBRE (OPENFREEMAP)
+        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + MAPLIBRE (TEXTURE MODE PARA COMPOSICIÓN FIABLE)
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("maplibre_map_view"),
             factory = { ctx ->
-                MapView(ctx).apply {
+                val options = MapLibreMapOptions.createFromAttributes(ctx).apply {
+                    textureMode(true)
+                }
+                MapView(ctx, options).apply {
                     onCreate(null)
+                    addOnDidFailLoadingMapListener { _ ->
+                        if (currentLayer == MapLayerType.ROADMAP || currentLayer == MapLayerType.DARK) {
+                            currentLayer = MapLayerType.OSM
+                        }
+                    }
                     getMapAsync { mapLibre ->
                         mapLibre.uiSettings.apply {
                             isAttributionEnabled = true
