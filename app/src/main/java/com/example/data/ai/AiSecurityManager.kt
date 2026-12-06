@@ -137,50 +137,37 @@ object AiSecurityManager {
             .apply()
     }
 
-    fun saveGeoapifyApiKey(context: Context, rawApiKey: String): Boolean {
-        val clean = rawApiKey.trim()
-        if (clean.isBlank()) {
-            context.getSharedPreferences(PREFS_KEY_SECURE, Context.MODE_PRIVATE)
-                .edit()
-                .remove(FIELD_ENC_GEOAPIFY_KEY)
-                .apply()
-            return true
-        }
-        return try {
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.ENCRYPT_MODE, getOrCreateAesKey())
-            val iv = cipher.iv
-            val encrypted = cipher.doFinal(clean.toByteArray(Charsets.UTF_8))
-            val stored = Base64.encodeToString(iv, Base64.NO_WRAP) + ":" +
-                Base64.encodeToString(encrypted, Base64.NO_WRAP)
-            context.getSharedPreferences(PREFS_KEY_SECURE, Context.MODE_PRIVATE)
-                .edit()
-                .putString(FIELD_ENC_GEOAPIFY_KEY, stored)
-                .apply()
-            true
-        } catch (_: Exception) {
-            false
+    /**
+     * Borra únicamente la antigua clave de Geoapify que el usuario hubiera guardado desde Ajustes,
+     * sin tocar ninguna otra preferencia ni dato.
+     */
+    fun clearLegacyGeoapifyPreference(context: Context) {
+        val prefs = context.getSharedPreferences(PREFS_KEY_SECURE, Context.MODE_PRIVATE)
+        if (prefs.contains(FIELD_ENC_GEOAPIFY_KEY)) {
+            prefs.edit().remove(FIELD_ENC_GEOAPIFY_KEY).apply()
         }
     }
 
-    fun getGeoapifyApiKey(context: Context): String? {
-        val stored = context.getSharedPreferences(PREFS_KEY_SECURE, Context.MODE_PRIVATE)
-            .getString(FIELD_ENC_GEOAPIFY_KEY, null)
-            ?.takeIf { it.contains(":") }
-            ?: return null
+    /**
+     * Recupera en memoria la clave de Geoapify cifrada al compilar desde local.properties.
+     * Devuelve null si el proyecto se compiló sin esa clave en local.properties.
+     */
+    fun getEmbeddedGeoapifyApiKey(): String? {
+        val encB64 = BuildConfig.GEOAPIFY_KEY_ENC
+        val maskB64 = BuildConfig.GEOAPIFY_KEY_MASK
+        if (encB64.isBlank() || maskB64.isBlank()) return null
         return try {
-            val parts = stored.split(":", limit = 2)
-            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val cipherBytes = Base64.decode(parts[1], Base64.NO_WRAP)
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateAesKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(cipherBytes), Charsets.UTF_8).trim().takeIf { it.isNotBlank() }
+            val enc = Base64.decode(encB64, Base64.DEFAULT)
+            val mask = Base64.decode(maskB64, Base64.DEFAULT)
+            if (enc.isEmpty() || enc.size != mask.size) return null
+            val raw = ByteArray(enc.size) { i -> (enc[i].toInt() xor mask[i].toInt()).toByte() }
+            String(raw, Charsets.UTF_8).trim().takeIf { it.isNotBlank() }
         } catch (_: Exception) {
             null
         }
     }
 
-    fun hasGeoapifyApiKey(context: Context): Boolean = !getGeoapifyApiKey(context).isNullOrBlank()
+    fun hasEmbeddedGeoapifyApiKey(): Boolean = !getEmbeddedGeoapifyApiKey().isNullOrBlank()
 
     private fun syncAndReadLimitedUses(context: Context): Int {
         val prefs = context.getSharedPreferences(PREFS_QUOTA, Context.MODE_PRIVATE)

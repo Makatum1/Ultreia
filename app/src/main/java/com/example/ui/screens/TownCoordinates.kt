@@ -392,24 +392,22 @@ object TownCoordinates {
         val results = mutableListOf<String>()
         val seen = mutableSetOf<String>()
 
-        // 1. Búsqueda prioritaria con Geoapify (si el usuario ha configurado su clave en Ajustes)
-        if (context != null) {
-            val geoKey = com.example.data.ai.AiSecurityManager.getGeoapifyApiKey(context)
-            if (!geoKey.isNullOrBlank()) {
-                val lang = Locale.getDefault().language.ifBlank { "es" }
-                val geoResults = com.example.data.geo.GeoapifyGeocodingService.searchAutocomplete(
-                    query = query,
-                    apiKey = geoKey,
-                    lang = lang,
-                    limit = 8
-                )
-                for (place in geoResults) {
-                    val normLabel = normalizeSearchText(place.displayName)
-                    if (seen.add(normLabel)) {
-                        results.add(place.displayName)
-                        geocodedCache.putIfAbsent(normLabel, Pair(place.lat, place.lon))
-                        geocodedCache.putIfAbsent(place.displayName.lowercase(), Pair(place.lat, place.lon))
-                    }
+        // 1. Búsqueda prioritaria con Geoapify (clave incorporada cifrada al compilar)
+        val geoKey = com.example.data.ai.AiSecurityManager.getEmbeddedGeoapifyApiKey()
+        if (!geoKey.isNullOrBlank()) {
+            val lang = Locale.getDefault().language.ifBlank { "es" }
+            val geoResults = com.example.data.geo.GeoapifyGeocodingService.searchAutocomplete(
+                query = query,
+                apiKey = geoKey,
+                lang = lang,
+                limit = 8
+            )
+            for (place in geoResults) {
+                val normLabel = normalizeSearchText(place.displayName)
+                if (seen.add(normLabel)) {
+                    results.add(place.displayName)
+                    geocodedCache.putIfAbsent(normLabel, Pair(place.lat, place.lon))
+                    geocodedCache.putIfAbsent(place.displayName.lowercase(), Pair(place.lat, place.lon))
                 }
             }
         }

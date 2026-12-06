@@ -12,7 +12,7 @@ Cada vez que se realice cualquier modificación en el proyecto y se vaya a dar p
   `C:\Users\perez\Desktop\basura\Aplicaciones\Ultreia\Ultreia.apk`
 - Generar y sobreescribir el archivo comprimido ZIP con todos los códigos y archivos necesarios para abrir y compilar en Android Studio (Google Studio) en la misma ruta y con el mismo nombre que el APK:
   `C:\Users\perez\Desktop\basura\Aplicaciones\Ultreia\Ultreia.zip`
-  (Incluye el código fuente completo `app/src`, scripts de construcción `build.gradle.kts`, `settings.gradle.kts`, wrapper de gradle, `gradle.properties` y recursos, excluyendo estrictamente claves, archivos `.keystore`/`.jks`, `local.properties`, `.env`, historiales `.git` y carpetas compiladas o temporales como `build`, `.gradle`, `.kotlin`, etc.).
+  (Incluye el código fuente completo `app/src`, scripts de construcción `build.gradle.kts`, `settings.gradle.kts`, wrapper de gradle, `gradle.properties` y recursos, excluyendo estrictamente claves, archivos `.keystore`/`.jks`, `local.properties`, `.env`, `api *.txt`, historiales `.git` y carpetas compiladas o temporales como `build`, `.gradle`, `.kotlin`, etc.).
 
 ## 3. Sincronización con GitHub
 - Añadir los archivos modificados al control de versiones (`git add`).

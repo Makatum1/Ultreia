@@ -803,27 +803,10 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
     )
     val hasGroqApiKeyConfigured: StateFlow<Boolean> = _hasGroqApiKeyConfigured.asStateFlow()
 
-    private val _hasGeoapifyApiKeyConfigured = MutableStateFlow(
-        com.example.data.ai.AiSecurityManager.hasGeoapifyApiKey(application.applicationContext)
-    )
-    val hasGeoapifyApiKeyConfigured: StateFlow<Boolean> = _hasGeoapifyApiKeyConfigured.asStateFlow()
-
     fun refreshAiStatus() {
         val ctx = getApplication<Application>().applicationContext
         _remainingLimitedAiUses.value = com.example.data.ai.AiSecurityManager.getRemainingLimitedUses(ctx)
         _hasGroqApiKeyConfigured.value = com.example.data.ai.AiSecurityManager.hasGroqApiKey(ctx)
-        _hasGeoapifyApiKeyConfigured.value = com.example.data.ai.AiSecurityManager.hasGeoapifyApiKey(ctx)
-    }
-
-    fun saveGeoapifyApiKey(rawKey: String) {
-        val ctx = getApplication<Application>().applicationContext
-        val ok = com.example.data.ai.AiSecurityManager.saveGeoapifyApiKey(ctx, rawKey)
-        _hasGeoapifyApiKeyConfigured.value = com.example.data.ai.AiSecurityManager.hasGeoapifyApiKey(ctx)
-        _userMessage.value = when {
-            !ok -> "No se pudo cifrar la clave de Geoapify en este dispositivo."
-            rawKey.trim().isBlank() -> "Clave de Geoapify eliminada."
-            else -> "Clave de Geoapify guardada de forma segura."
-        }
     }
 
     fun saveGroqApiKey(rawKey: String) {
@@ -1003,6 +986,13 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
 
     private val _userMessage = MutableStateFlow<String?>(null)
     val userMessage: StateFlow<String?> = _userMessage.asStateFlow()
+
+    init {
+        com.example.data.ai.AiSecurityManager.clearLegacyGeoapifyPreference(application.applicationContext)
+        if (!com.example.data.ai.AiSecurityManager.hasEmbeddedGeoapifyApiKey()) {
+            _userMessage.value = "Aviso: compilado sin clave Geoapify en local.properties. Se usará búsqueda de respaldo local."
+        }
+    }
 
     fun clearUserMessage() {
         _userMessage.value = null

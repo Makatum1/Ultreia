@@ -52,6 +52,21 @@ android {
     buildConfigField("String", "AI_LIMITED_HASH", "\"$limitedHash\"")
     buildConfigField("String", "AI_UNLIMITED_SALT", "\"$unlimitedSalt\"")
     buildConfigField("String", "AI_UNLIMITED_HASH", "\"$unlimitedHash\"")
+
+    fun obfuscateKeyAtBuild(rawKey: String): Pair<String, String> {
+      if (rawKey.isBlank()) return "" to ""
+      val rawBytes = rawKey.toByteArray(Charsets.UTF_8)
+      val mask = ByteArray(rawBytes.size)
+      SecureRandom().nextBytes(mask)
+      val xored = ByteArray(rawBytes.size) { i -> (rawBytes[i].toInt() xor mask[i].toInt()).toByte() }
+      val enc = Base64.getEncoder()
+      return enc.encodeToString(xored) to enc.encodeToString(mask)
+    }
+
+    val geoapifyRaw = (localProps.getProperty("GEOAPIFY_API_KEY") ?: System.getenv("GEOAPIFY_API_KEY") ?: "").trim()
+    val (geoEnc, geoMask) = obfuscateKeyAtBuild(geoapifyRaw)
+    buildConfigField("String", "GEOAPIFY_KEY_ENC", "\"$geoEnc\"")
+    buildConfigField("String", "GEOAPIFY_KEY_MASK", "\"$geoMask\"")
   }
 
   // Do not remove or modify these signingConfigs. They are necessary for building, installing,
