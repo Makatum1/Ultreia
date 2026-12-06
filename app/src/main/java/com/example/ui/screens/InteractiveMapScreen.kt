@@ -71,7 +71,6 @@ import com.example.data.pdf.PdfExporter
 import com.example.ui.settings.LanguageMode
 import com.example.ui.theme.*
 import kotlinx.coroutines.launch
-import org.maplibre.android.geometry.LatLng
 import java.util.Locale
 
 val STAGE_COLORS = listOf(

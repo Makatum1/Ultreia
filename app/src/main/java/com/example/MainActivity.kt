@@ -66,17 +66,6 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        org.maplibre.android.MapLibre.getInstance(applicationContext)
-        try {
-            org.maplibre.android.offline.OfflineManager.getInstance(applicationContext)
-                .setMaximumAmbientCacheSize(
-                    50L * 1024L * 1024L,
-                    object : org.maplibre.android.offline.OfflineManager.FileSourceCallback {
-                        override fun onSuccess() {}
-                        override fun onError(message: String) {}
-                    }
-                )
-        } catch (_: Exception) {}
         enableEdgeToEdge()
         setContent {
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
