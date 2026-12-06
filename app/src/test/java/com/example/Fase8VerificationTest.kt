@@ -168,19 +168,26 @@ class Fase8VerificationTest {
     }
 
     @Test
-    fun mapLibreHelper_attributionsPresentForAllLayersAndDarkMode() {
+    fun mapLibreHelper_attributionsAndEsFrPtSatelliteCoverage_areAccurate() {
         val lightAttr = getAttributionTextForLayer(MapLayerType.ROADMAP, isDarkTheme = false)
         val darkAttr = getAttributionTextForLayer(MapLayerType.ROADMAP, isDarkTheme = true)
         val satAttr = getAttributionTextForLayer(MapLayerType.HYBRID, isDarkTheme = false)
         val terrainAttr = getAttributionTextForLayer(MapLayerType.TERRAIN, isDarkTheme = false)
-        val osmAttr = getAttributionTextForLayer(MapLayerType.OSM, isDarkTheme = false)
 
         assertTrue(lightAttr.contains("OpenFreeMap"))
         assertTrue(darkAttr.contains("Oscuro"))
         assertTrue(satAttr.contains("scne.es"))
-        assertTrue(satAttr.contains("IGN PNOA"))
-        assertTrue(terrainAttr.contains("OpenTopoMap"))
-        assertTrue(osmAttr.contains("OpenStreetMap"))
+        assertTrue(satAttr.contains("Géoplateforme"))
+        assertTrue(satAttr.contains("DGT"))
+        assertTrue(terrainAttr.contains("OpenFreeMap"))
+
+        // España, Francia y Portugal -> Satélite permitido
+        assertTrue(com.example.ui.screens.isPointInSatSupportedCountries(42.8805, -8.5456)) // Santiago
+        assertTrue(com.example.ui.screens.isPointInSatSupportedCountries(43.1631, -1.2381)) // Saint-Jean-Pied-de-Port
+        assertTrue(com.example.ui.screens.isPointInSatSupportedCountries(41.1579, -8.6291)) // Porto
+        // Fuera de esos países (Roma / Varsovia) -> solo callejero
+        assertFalse(com.example.ui.screens.isPointInSatSupportedCountries(41.9028, 12.4964)) // Roma
+        assertFalse(com.example.ui.screens.isPointInSatSupportedCountries(52.2297, 21.0122)) // Varsovia
     }
 
     @Test

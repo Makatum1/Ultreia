@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import android.graphics.drawable.BitmapDrawable
 import android.location.LocationManager
@@ -20,6 +22,8 @@ import org.maplibre.android.location.modes.RenderMode
 import org.maplibre.android.maps.MapLibreMap
 import org.maplibre.android.maps.Style
 import org.maplibre.android.style.expressions.Expression
+import org.maplibre.android.style.layers.BackgroundLayer
+import org.maplibre.android.style.layers.FillLayer
 import org.maplibre.android.style.layers.LineLayer
 import org.maplibre.android.style.layers.Property
 import org.maplibre.android.style.layers.PropertyFactory
@@ -31,11 +35,10 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 enum class MapLayerType(val label: String, val iconDescription: String) {
-    ROADMAP("Callejero", "OpenFreeMap Liberty (claro/oscuro automático)"),
+    ROADMAP("Callejero", "OpenFreeMap Liberty (estilo claro/oscuro)"),
     DARK("Oscuro", "OpenFreeMap Modo Oscuro"),
-    HYBRID("Satélite", "Satélite IGN PNOA + Sentinel-2 + etiquetas"),
-    TERRAIN("Relieve", "OpenTopoMap + Senderos Camino"),
-    OSM("OpenStreetMap", "OpenStreetMap estándar")
+    HYBRID("Satélite", "Satélite España (IGN), Francia (Géoplateforme) y Portugal (DGT)"),
+    TERRAIN("Relieve", "OpenFreeMap con sombreado de relieve y senderos")
 }
 
 data class MapLibreStageItem(
@@ -49,12 +52,31 @@ data class MapLibreStageItem(
 private const val SRC_SOLID_ROUTES = "ultreia-routes-solid-src"
 private const val SRC_DASHED_ROUTES = "ultreia-routes-dashed-src"
 private const val SRC_MARKERS = "ultreia-markers-src"
+private const val LAYER_SOLID_CASING = "ultreia-routes-casing-layer"
 private const val LAYER_SOLID_ROUTES = "ultreia-routes-solid-layer"
+private const val LAYER_ROUTE_ARROWS = "ultreia-routes-arrows-layer"
 private const val LAYER_DASHED_ROUTES = "ultreia-routes-dashed-layer"
 private const val LAYER_MARKERS = "ultreia-markers-layer"
+private const val IMG_DIRECTION_ARROW = "ultreia_direction_arrow"
 
 private const val OPENFREEMAP_LIBERTY_URL = "https://tiles.openfreemap.org/styles/liberty"
 private const val OPENFREEMAP_DARK_URL = "https://tiles.openfreemap.org/styles/dark"
+
+fun isPointInSatSupportedCountries(lat: Double, lon: Double): Boolean {
+    // España (península + Baleares + Canarias)
+    val inSpainMain = lat in 35.8..43.9 && lon in -9.4..4.5
+    val inCanarias = lat in 27.4..29.6 && lon in -18.5..-13.2
+    // Francia metropolitana
+    val inFrance = lat in 41.3..51.2 && lon in -5.2..9.7
+    // Portugal continental
+    val inPortugal = lat in 36.9..42.2 && lon in -9.6..-6.1
+    return inSpainMain || inCanarias || inFrance || inPortugal
+}
+
+fun arePointsInSatSupportedCountries(points: List<LatLng>): Boolean {
+    if (points.isEmpty()) return true
+    return points.any { isPointInSatSupportedCountries(it.latitude, it.longitude) }
+}
 
 fun buildLocalFallbackStyle(isDarkTheme: Boolean): Style.Builder {
     val bgHex = if (isDarkTheme) "#161B22" else "#E9EEF4"
@@ -85,16 +107,7 @@ fun buildMapStyleForLayer(layer: MapLayerType, isDarkTheme: Boolean): Style.Buil
         }
         MapLayerType.DARK -> Style.Builder().fromUri(OPENFREEMAP_DARK_URL)
         MapLayerType.HYBRID -> Style.Builder().fromJson(buildSatelliteStyleJson())
-        MapLayerType.TERRAIN -> Style.Builder().fromJson(buildTopoHikingStyleJson())
-        MapLayerType.OSM -> Style.Builder().fromJson(
-            buildSimpleRasterStyleJson(
-                sourceId = "osm-mapnik-src",
-                layerId = "osm-mapnik-layer",
-                tileUrl = "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-                maxZoom = 19,
-                attribution = "© OpenStreetMap contributors"
-            )
-        )
+        MapLayerType.TERRAIN -> Style.Builder().fromUri(OPENFREEMAP_LIBERTY_URL)
     }
 }
 
@@ -106,29 +119,44 @@ fun getAttributionTextForLayer(layer: MapLayerType, isDarkTheme: Boolean): Strin
             "OpenFreeMap © OpenMapTiles · Datos © OpenStreetMap"
         }
         MapLayerType.DARK -> "OpenFreeMap (Oscuro) © OpenMapTiles · Datos © OpenStreetMap"
-        MapLayerType.HYBRID -> "© Sistema Cartográfico Nacional (scne.es) IGN PNOA · Sentinel-2 EOX (CC BY 4.0) · © CARTO · © OpenStreetMap"
-        MapLayerType.TERRAIN -> "© OpenStreetMap, SRTM · © OpenTopoMap (CC BY-SA) · Waymarked Trails"
-        MapLayerType.OSM -> "© OpenStreetMap contributors (ODbL)"
+        MapLayerType.HYBRID -> "© Sistema Cartográfico Nacional (scne.es) IGN PNOA · © IGN France Géoplateforme · © DGT/SNIG Portugal"
+        MapLayerType.TERRAIN -> "OpenFreeMap Relieve © OpenMapTiles · Datos © OpenStreetMap"
     }
 }
 
+/**
+ * Satélite gratuito y seguro para publicar SOLO en España (IGN PNOA), Francia (Géoplateforme) y Portugal (DGT/SNIG).
+ * Las zonas se apilan con sus límites exactos para cubrir rutas transfronterizas sin huecos.
+ */
 private fun buildSatelliteStyleJson(): String {
     return """
     {
       "version": 8,
-      "name": "Ultreia Satellite Hybrid",
+      "name": "Ultreia Satellite ES-FR-PT",
       "sources": {
-        "eox-s2cloudless": {
+        "ign-fr-geoplateforme": {
           "type": "raster",
           "tiles": [
-            "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2024_3857/default/g/{z}/{y}/{x}.jpg"
+            "https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg"
           ],
           "tileSize": 256,
           "minzoom": 0,
-          "maxzoom": 14,
-          "attribution": "Sentinel-2 cloudless by EOX IT Services GmbH (CC BY 4.0)"
+          "maxzoom": 19,
+          "bounds": [-5.2, 41.3, 9.7, 51.2],
+          "attribution": "© IGN France / Géoplateforme"
         },
-        "ign-pnoa": {
+        "dgt-pt-ortos": {
+          "type": "raster",
+          "tiles": [
+            "https://cartografia.dgterritorio.gov.pt/wms/ortos2021?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap&LAYERS=Ortos2021&STYLES=&FORMAT=image/jpeg&CRS=EPSG:3857&BBOX={bbox-epsg-3857}&WIDTH=256&HEIGHT=256"
+          ],
+          "tileSize": 256,
+          "minzoom": 0,
+          "maxzoom": 19,
+          "bounds": [-9.6, 36.9, -6.1, 42.2],
+          "attribution": "© Direção-Geral do Território (DGT/SNIG)"
+        },
+        "ign-es-pnoa-peninsula": {
           "type": "raster",
           "tiles": [
             "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}"
@@ -136,54 +164,52 @@ private fun buildSatelliteStyleJson(): String {
           "tileSize": 256,
           "minzoom": 0,
           "maxzoom": 20,
-          "bounds": [-18.5, 27.4, 4.5, 43.9],
-          "attribution": "© Sistema Cartográfico Nacional (scne.es) · IGN PNOA (CC BY 4.0)"
+          "bounds": [-9.4, 35.8, 4.5, 43.9],
+          "attribution": "© Sistema Cartográfico Nacional (scne.es) · IGN PNOA"
         },
-        "waymarked-hiking": {
+        "ign-es-pnoa-canarias": {
           "type": "raster",
           "tiles": [
-            "https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png"
+            "https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}"
           ],
           "tileSize": 256,
           "minzoom": 0,
-          "maxzoom": 18
-        },
-        "carto-labels": {
-          "type": "raster",
-          "tiles": [
-            "https://basemaps.cartocdn.com/rastertiles/voyager_only_labels/{z}/{x}/{y}.png"
-          ],
-          "tileSize": 256,
-          "minzoom": 0,
-          "maxzoom": 19
+          "maxzoom": 20,
+          "bounds": [-18.5, 27.4, -13.2, 29.6],
+          "attribution": "© Sistema Cartográfico Nacional (scne.es) · IGN PNOA"
         }
       },
       "layers": [
         {
-          "id": "eox-s2cloudless-layer",
+          "id": "sat-bg",
+          "type": "background",
+          "paint": { "background-color": "#1E293B" }
+        },
+        {
+          "id": "ign-fr-layer",
           "type": "raster",
-          "source": "eox-s2cloudless",
+          "source": "ign-fr-geoplateforme",
           "minzoom": 0,
           "maxzoom": 22
         },
         {
-          "id": "ign-pnoa-layer",
+          "id": "dgt-pt-layer",
           "type": "raster",
-          "source": "ign-pnoa",
+          "source": "dgt-pt-ortos",
           "minzoom": 0,
           "maxzoom": 22
         },
         {
-          "id": "waymarked-hiking-layer",
+          "id": "ign-es-peninsula-layer",
           "type": "raster",
-          "source": "waymarked-hiking",
+          "source": "ign-es-pnoa-peninsula",
           "minzoom": 0,
           "maxzoom": 22
         },
         {
-          "id": "carto-labels-layer",
+          "id": "ign-es-canarias-layer",
           "type": "raster",
-          "source": "carto-labels",
+          "source": "ign-es-pnoa-canarias",
           "minzoom": 0,
           "maxzoom": 22
         }
@@ -192,78 +218,73 @@ private fun buildSatelliteStyleJson(): String {
     """.trimIndent()
 }
 
-private fun buildTopoHikingStyleJson(): String {
-    return """
-    {
-      "version": 8,
-      "name": "Ultreia Topo Hiking",
-      "sources": {
-        "opentopomap-src": {
-          "type": "raster",
-          "tiles": ["https://tile.opentopomap.org/{z}/{x}/{y}.png"],
-          "tileSize": 256,
-          "minzoom": 0,
-          "maxzoom": 17
-        },
-        "waymarked-hiking": {
-          "type": "raster",
-          "tiles": ["https://tile.waymarkedtrails.org/hiking/{z}/{x}/{y}.png"],
-          "tileSize": 256,
-          "minzoom": 0,
-          "maxzoom": 18
-        }
-      },
-      "layers": [
-        {
-          "id": "opentopomap-layer",
-          "type": "raster",
-          "source": "opentopomap-src",
-          "minzoom": 0,
-          "maxzoom": 22
-        },
-        {
-          "id": "waymarked-hiking-layer",
-          "type": "raster",
-          "source": "waymarked-hiking",
-          "minzoom": 0,
-          "maxzoom": 22
-        }
-      ]
-    }
-    """.trimIndent()
-}
+/**
+ * Personaliza el estilo OpenFreeMap (Liberty / Dark) para acercarlo al aspecto de Google Maps
+ * (carreteras amarillas/blancas, parques verdes, agua azul) y aplica los interruptores de Etiquetas y Senderos.
+ */
+fun customizeOpenFreeMapStyle(
+    style: Style,
+    layer: MapLayerType,
+    isDarkTheme: Boolean,
+    showLabels: Boolean,
+    showTrails: Boolean
+) {
+    if (!style.isFullyLoaded) return
+    val isDark = isDarkTheme || layer == MapLayerType.DARK
 
-private fun buildSimpleRasterStyleJson(
-    sourceId: String,
-    layerId: String,
-    tileUrl: String,
-    maxZoom: Int,
-    attribution: String
-): String {
-    return """
-    {
-      "version": 8,
-      "sources": {
-        "$sourceId": {
-          "type": "raster",
-          "tiles": ["$tileUrl"],
-          "tileSize": 256,
-          "minzoom": 0,
-          "maxzoom": $maxZoom,
-          "attribution": "$attribution"
+    for (styleLayer in style.layers) {
+        val id = styleLayer.id.lowercase()
+        if (id.startsWith("ultreia-")) continue
+
+        // Etiquetas activables
+        if (styleLayer is SymbolLayer) {
+            styleLayer.setProperties(
+                PropertyFactory.visibility(if (showLabels) Property.VISIBLE else Property.NONE)
+            )
+            continue
         }
-      },
-      "layers": [
-        {
-          "id": "$layerId",
-          "type": "raster",
-          "source": "$sourceId",
-          "minzoom": 0,
-          "maxzoom": 22
+
+        // Senderos / caminos activables y resaltados en Relieve
+        if (id.contains("path") || id.contains("track") || id.contains("pedestrian") || id.contains("footway")) {
+            if (styleLayer is LineLayer) {
+                styleLayer.setProperties(
+                    PropertyFactory.visibility(if (showTrails) Property.VISIBLE else Property.NONE)
+                )
+                if (layer == MapLayerType.TERRAIN) {
+                    styleLayer.setProperties(
+                        PropertyFactory.lineColor("#B45309"),
+                        PropertyFactory.lineWidth(2.0f)
+                    )
+                }
+            }
+            continue
         }
-      ]
+
+        // Paleta cercana a Google Maps en modo claro (Callejero / Relieve)
+        if (!isDark) {
+            when {
+                id == "background" && styleLayer is BackgroundLayer -> {
+                    styleLayer.setProperties(
+                        PropertyFactory.backgroundColor(if (layer == MapLayerType.TERRAIN) "#EFECE2" else "#F1F3F4")
+                    )
+                }
+                id.contains("water") && styleLayer is FillLayer -> {
+                    styleLayer.setProperties(PropertyFactory.fillColor("#93C5FD"))
+                }
+                (id.contains("park") || id.contains("grass") || id.contains("forest") || id.contains("wood")) && styleLayer is FillLayer -> {
+                    styleLayer.setProperties(
+                        PropertyFactory.fillColor(if (id.contains("forest") || id.contains("wood")) "#BBF7D0" else "#C8E6C9")
+                    )
+                }
+                (id.contains("motorway") || id.contains("trunk")) && styleLayer is LineLayer -> {
+                    styleLayer.setProperties(PropertyFactory.lineColor("#FACC15"))
+                }
+                (id.contains("primary") || id.contains("secondary")) && styleLayer is LineLayer -> {
+                    styleLayer.setProperties(PropertyFactory.lineColor("#FDE68A"))
+                }
+            }
+        }
     }
-    """.trimIndent()
 }
 
 fun applyMapOverlaysToStyle(
@@ -275,11 +296,21 @@ fun applyMapOverlaysToStyle(
     if (!style.isFullyLoaded) return
 
     // Limpiar capas y fuentes anteriores si existen
-    listOf(LAYER_MARKERS, LAYER_DASHED_ROUTES, LAYER_SOLID_ROUTES).forEach { id ->
+    listOf(
+        LAYER_MARKERS,
+        LAYER_ROUTE_ARROWS,
+        LAYER_DASHED_ROUTES,
+        LAYER_SOLID_ROUTES,
+        LAYER_SOLID_CASING
+    ).forEach { id ->
         if (style.getLayer(id) != null) style.removeLayer(id)
     }
     listOf(SRC_MARKERS, SRC_DASHED_ROUTES, SRC_SOLID_ROUTES).forEach { id ->
         if (style.getSource(id) != null) style.removeSource(id)
+    }
+
+    if (style.getImage(IMG_DIRECTION_ARROW) == null) {
+        style.addImage(IMG_DIRECTION_ARROW, createDirectionArrowBitmap())
     }
 
     val solidFeatures = mutableListOf<Feature>()
@@ -335,6 +366,15 @@ fun applyMapOverlaysToStyle(
     style.addSource(GeoJsonSource(SRC_DASHED_ROUTES, FeatureCollection.fromFeatures(dashedFeatures)))
     style.addSource(GeoJsonSource(SRC_MARKERS, FeatureCollection.fromFeatures(markerFeatures)))
 
+    // Borde blanco grueso para destacar sobre callejero y satélite
+    val casingLayer = LineLayer(LAYER_SOLID_CASING, SRC_SOLID_ROUTES).withProperties(
+        PropertyFactory.lineColor("#FFFFFF"),
+        PropertyFactory.lineWidth(strokeWidthPx + 4.0f),
+        PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
+        PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
+    )
+    style.addLayer(casingLayer)
+
     val solidLayer = LineLayer(LAYER_SOLID_ROUTES, SRC_SOLID_ROUTES).withProperties(
         PropertyFactory.lineColor(Expression.get("color")),
         PropertyFactory.lineWidth(strokeWidthPx),
@@ -343,9 +383,20 @@ fun applyMapOverlaysToStyle(
     )
     style.addLayer(solidLayer)
 
+    // Flechas de dirección a lo largo del recorrido GPX
+    val arrowLayer = SymbolLayer(LAYER_ROUTE_ARROWS, SRC_SOLID_ROUTES).withProperties(
+        PropertyFactory.symbolPlacement(Property.SYMBOL_PLACEMENT_LINE),
+        PropertyFactory.symbolSpacing(95f),
+        PropertyFactory.iconImage(IMG_DIRECTION_ARROW),
+        PropertyFactory.iconSize(0.75f),
+        PropertyFactory.iconAllowOverlap(false),
+        PropertyFactory.iconIgnorePlacement(false)
+    )
+    style.addLayer(arrowLayer)
+
     val dashedLayer = LineLayer(LAYER_DASHED_ROUTES, SRC_DASHED_ROUTES).withProperties(
         PropertyFactory.lineColor(Expression.get("color")),
-        PropertyFactory.lineWidth(3.2f),
+        PropertyFactory.lineWidth(3.4f),
         PropertyFactory.lineDasharray(arrayOf(2.5f, 1.8f)),
         PropertyFactory.lineCap(Property.LINE_CAP_ROUND),
         PropertyFactory.lineJoin(Property.LINE_JOIN_ROUND)
@@ -359,6 +410,31 @@ fun applyMapOverlaysToStyle(
         PropertyFactory.iconAnchor(Property.ICON_ANCHOR_CENTER)
     )
     style.addLayer(markerLayer)
+}
+
+private fun createDirectionArrowBitmap(): Bitmap {
+    val size = 28
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    val canvas = Canvas(bmp)
+    val path = AndroidPath().apply {
+        moveTo(8f, 6f)
+        lineTo(22f, 14f)
+        lineTo(8f, 22f)
+        lineTo(12f, 14f)
+        close()
+    }
+    val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        color = android.graphics.Color.WHITE
+    }
+    val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = android.graphics.Color.rgb(15, 23, 42)
+    }
+    canvas.drawPath(path, strokePaint)
+    canvas.drawPath(path, fillPaint)
+    return bmp
 }
 
 private fun drawableToBitmap(drawable: android.graphics.drawable.Drawable): Bitmap? {

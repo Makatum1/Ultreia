@@ -304,6 +304,8 @@ fun InteractiveMapScreen(
     var showStagesDropdown by remember { mutableStateOf(false) }
     var showLayersMenu by remember { mutableStateOf(false) }
     var currentLayer by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MapLayerType.ROADMAP) }
+    var showLabels by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    var showTrails by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     var mapLoadError by remember { mutableStateOf<String?>(null) }
     var styleReloadTrigger by remember { mutableIntStateOf(0) }
 
@@ -414,6 +416,13 @@ fun InteractiveMapScreen(
     }
     val stageItems = stageComputation.first
     val unlocatedStageLabels = stageComputation.second
+    val allStagePoints = remember(stageItems) { stageItems.flatMap { it.points } }
+    val satelliteOutsideCoverage = remember(currentLayer, allStagePoints) {
+        currentLayer == MapLayerType.HYBRID &&
+            allStagePoints.isNotEmpty() &&
+            !arePointsInSatSupportedCountries(allStagePoints)
+    }
+    val effectiveLayer = if (satelliteOutsideCoverage) MapLayerType.ROADMAP else currentLayer
 
     val stageLookup = remember(stageItems) {
         stageItems.associate { it.stage.id to it.stage }
@@ -423,7 +432,7 @@ fun InteractiveMapScreen(
     val currentScopeState by rememberUpdatedState(mapScopeMode)
 
     // Cargar estilo local inmediato (para ver GPX siempre) y luego el estilo remoto seleccionado
-    LaunchedEffect(mapLibreMapRef, currentLayer, isDarkTheme, styleReloadTrigger) {
+    LaunchedEffect(mapLibreMapRef, effectiveLayer, isDarkTheme, styleReloadTrigger) {
         val map = mapLibreMapRef ?: return@LaunchedEffect
         mapLoadError = null
         if (currentStyleRef == null) {
@@ -437,9 +446,10 @@ fun InteractiveMapScreen(
                 }
             }
         }
-        map.setStyle(buildMapStyleForLayer(currentLayer, isDarkTheme)) { loadedStyle ->
+        map.setStyle(buildMapStyleForLayer(effectiveLayer, isDarkTheme)) { loadedStyle ->
             mapLoadError = null
             currentStyleRef = loadedStyle
+            customizeOpenFreeMapStyle(loadedStyle, effectiveLayer, isDarkTheme, showLabels, showTrails)
             enableMapLibreLocation(context, map, loadedStyle)
             val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
             applyMapOverlaysToStyle(context, loadedStyle, currentItemsState, strokePx)
@@ -447,6 +457,14 @@ fun InteractiveMapScreen(
             if (allPts.isNotEmpty()) {
                 fitMapToPoints(map, allPts, animate = false)
             }
+        }
+    }
+
+    // Aplicar interruptores de Etiquetas y Senderos sin recargar todo el estilo
+    LaunchedEffect(showLabels, showTrails, currentStyleRef, effectiveLayer, isDarkTheme) {
+        val style = currentStyleRef ?: return@LaunchedEffect
+        if (style.isFullyLoaded) {
+            customizeOpenFreeMapStyle(style, effectiveLayer, isDarkTheme, showLabels, showTrails)
         }
     }
 
@@ -833,6 +851,27 @@ fun InteractiveMapScreen(
                             }
                         )
                     }
+                    HorizontalDivider()
+                    DropdownMenuItem(
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = showLabels, onCheckedChange = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Etiquetas y nombres")
+                            }
+                        },
+                        onClick = { showLabels = !showLabels }
+                    )
+                    DropdownMenuItem(
+                        text = {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = showTrails, onCheckedChange = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Senderos y caminos")
+                            }
+                        },
+                        onClick = { showTrails = !showTrails }
+                    )
                 }
             }
 
@@ -919,8 +958,8 @@ fun InteractiveMapScreen(
             }
         }
 
-        // Aviso visible si falla el mapa base (las rutas GPX siguen visibles sobre fondo local)
-        if (mapLoadError != null || unlocatedStageLabels.isNotEmpty()) {
+        // Aviso visible si falla el mapa base, satélite fuera de cobertura o etapas sin ubicación
+        if (mapLoadError != null || unlocatedStageLabels.isNotEmpty() || satelliteOutsideCoverage) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -964,6 +1003,20 @@ fun InteractiveMapScreen(
                         }
                     }
                 }
+                if (satelliteOutsideCoverage) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
+                        shape = RoundedCornerShape(8.dp),
+                        shadowElevation = 2.dp
+                    ) {
+                        Text(
+                            text = "Satélite solo en España, Francia y Portugal. Mostrando callejero.",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
                 if (unlocatedStageLabels.isNotEmpty()) {
                     Surface(
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
@@ -992,7 +1045,7 @@ fun InteractiveMapScreen(
                 .testTag("map_attribution_badge")
         ) {
             Text(
-                text = getAttributionTextForLayer(currentLayer, isDarkTheme),
+                text = getAttributionTextForLayer(effectiveLayer, isDarkTheme),
                 fontSize = 9.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
