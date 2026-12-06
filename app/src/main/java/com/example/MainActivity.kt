@@ -560,7 +560,7 @@ fun UltreiaApp(viewModel: CaminoViewModel) {
 
             LaunchedEffect(isExportingPdf) {
                 if (isExportingPdf) {
-                    delay(12000)
+                    delay(120000)
                     viewModel.resetExportingState()
                 }
             }
@@ -568,9 +568,7 @@ fun UltreiaApp(viewModel: CaminoViewModel) {
             if (isExportingPdf) {
                 Surface(
                     color = Color.Black.copy(alpha = 0.5f),
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clickable { viewModel.resetExportingState() }
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Card(

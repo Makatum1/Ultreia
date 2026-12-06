@@ -19,6 +19,9 @@ import com.example.data.sample.PredefinedRoutesData
 import com.example.ui.settings.AppStrings
 import com.example.ui.settings.LanguageMode
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -108,6 +111,9 @@ object PdfExporter {
                 pdfDocument.finishPage(pageMap)
                 pageNumber++
             }
+
+            // Pre-descargar en paralelo (lotes de 4) los mapas de todas las etapas para acelerar la primera exportación
+            prefetchStageMapBitmaps(context, stages)
 
             // ---------------- PAGES 2+: ETAPAS Y VIVENCIAS ----------------
             val allAccommodations = repository.getAllAccommodationsForCaminoOnce(camino.id)
@@ -2707,25 +2713,13 @@ object PdfExporter {
         canvas.drawText(attributionText, bounds.right - textW - 7f, bounds.bottom - 4.8f, p)
     }
 
-    /**
-     * Dibuja el mapa individual del track en vista 2D (cenital plana / vista de pájaro sin perspectiva 3D).
-     * Aplica preservación estricta de la relación de aspecto 1:1 mediante BoundingBox con encuadre perfecto.
-     */
-    private fun drawMiniTrackOnCanvas(
-        context: Context,
-        canvas: Canvas,
-        points: List<com.example.data.model.GpxPoint>,
-        bounds: RectF,
-        stage: StageEntity
-    ) {
-        if (points.isEmpty()) return
-
+    private fun computeMiniTrackBounds(points: List<com.example.data.model.GpxPoint>): DoubleArray? {
+        if (points.isEmpty()) return null
         val minLat = points.minOf { it.lat }
         val maxLat = points.maxOf { it.lat }
         val minLon = points.minOf { it.lon }
         val maxLon = points.maxOf { it.lon }
 
-        // Margen de seguridad del 12% para encuadre cartográfico holgado
         val latMargin = maxOf((maxLat - minLat) * 0.12, 0.006)
         val lonMargin = maxOf((maxLon - minLon) * 0.12, 0.006)
         val bbMinLat = (minLat - latMargin).coerceIn(-85.0, 85.0)
@@ -2733,8 +2727,6 @@ object PdfExporter {
         var bbMinLon = (minLon - lonMargin).coerceIn(-180.0, 180.0)
         var bbMaxLon = (maxLon + lonMargin).coerceIn(-180.0, 180.0)
 
-        // Si el vertical es más largo que el horizontal, expandir horizontalmente para que quede cuadrado (1:1).
-        // Si el horizontal ya es más largo o igual, se deja tal cual.
         val mercYMin = latToMercatorY(bbMaxLat, 0)
         val mercYMax = latToMercatorY(bbMinLat, 0)
         val deltaY = mercYMax - mercYMin
@@ -2746,6 +2738,62 @@ object PdfExporter {
             bbMinLon = (centerLon - lonSpanNeeded / 2.0).coerceIn(-180.0, 180.0)
             bbMaxLon = (centerLon + lonSpanNeeded / 2.0).coerceIn(-180.0, 180.0)
         }
+        return doubleArrayOf(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon)
+    }
+
+    private suspend fun prefetchStageMapBitmaps(context: Context, stages: List<StageEntity>) {
+        val jobs = stages.mapNotNull { stg ->
+            val gpxPts = GpxParser.deserializePoints(stg.gpxTrackJson)
+            val pts = if (gpxPts.size >= 2) {
+                gpxPts
+            } else {
+                val sc = com.example.ui.screens.TownCoordinates.findCoordinates(stg.origin, context)
+                val ec = com.example.ui.screens.TownCoordinates.findCoordinates(stg.destination, context)
+                if (sc != null && ec != null) {
+                    listOf(
+                        com.example.data.model.GpxPoint(sc.first, sc.second),
+                        com.example.data.model.GpxPoint(ec.first, ec.second)
+                    )
+                } else emptyList()
+            }
+            computeMiniTrackBounds(pts)
+        }
+        if (jobs.isEmpty()) return
+        coroutineScope {
+            for (batch in jobs.chunked(4)) {
+                batch.map { bb ->
+                    async(Dispatchers.IO) {
+                        PdfSatelliteMapHelper.fetchHighResSatelliteBitmap(
+                            context = context,
+                            minLat = bb[0],
+                            maxLat = bb[1],
+                            minLon = bb[2],
+                            maxLon = bb[3],
+                            targetW = 515,
+                            targetH = 220
+                        )
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
+    /**
+     * Dibuja el mapa individual del track en vista 2D (cenital plana / vista de pájaro sin perspectiva 3D).
+     * Aplica preservación estricta de la relación de aspecto 1:1 mediante BoundingBox con encuadre perfecto.
+     */
+    private fun drawMiniTrackOnCanvas(
+        context: Context,
+        canvas: Canvas,
+        points: List<com.example.data.model.GpxPoint>,
+        bounds: RectF,
+        stage: StageEntity
+    ) {
+        val bb = computeMiniTrackBounds(points) ?: return
+        val bbMinLat = bb[0]
+        val bbMaxLat = bb[1]
+        val bbMinLon = bb[2]
+        val bbMaxLon = bb[3]
 
         // Vista satélite en alta resolución (IGN PNOA en España / Sentinel-2 fuera de España)
         val satResult = PdfSatelliteMapHelper.fetchHighResSatelliteBitmap(

@@ -1987,6 +1987,7 @@ class CaminoViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun exportToPdf(context: Context) {
+        if (_isExportingPdf.value) return
         val currentCamino = selectedCamino.value
         if (currentCamino == null) {
             _userMessage.value = "Selecciona una ruta antes de exportar"
