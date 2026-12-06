@@ -16,6 +16,7 @@ import org.osmdroid.config.Configuration
 import org.osmdroid.events.MapEventsReceiver
 import org.osmdroid.tileprovider.tilesource.ITileSource
 import org.osmdroid.tileprovider.tilesource.OnlineTileSourceBase
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
 import org.osmdroid.util.BoundingBox
 import org.osmdroid.util.GeoPoint
 import org.osmdroid.util.MapTileIndex
@@ -340,17 +341,22 @@ fun InteractiveMapScreen(
         }
     }
 
-    val ignBaseTileSource = remember {
+    val cartoVoyagerTileSource = remember {
         object : OnlineTileSourceBase(
-            "IgnBase",
-            0, 20, 256, ".png",
-            arrayOf("https://www.ign.es/wmts/ign-base?")
+            "CartoVoyager",
+            0, 19, 256, ".png",
+            arrayOf(
+                "https://a.basemaps.cartocdn.com/rastertiles/voyager/",
+                "https://b.basemaps.cartocdn.com/rastertiles/voyager/",
+                "https://c.basemaps.cartocdn.com/rastertiles/voyager/",
+                "https://d.basemaps.cartocdn.com/rastertiles/voyager/"
+            )
         ) {
             override fun getTileURLString(pMapTileIndex: Long): String {
                 val zoom = MapTileIndex.getZoom(pMapTileIndex)
                 val x = MapTileIndex.getX(pMapTileIndex)
                 val y = MapTileIndex.getY(pMapTileIndex)
-                return "${baseUrl}SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=IGNBaseTodo&STYLE=default&FORMAT=image/png&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX=$zoom&TILEROW=$y&TILECOL=$x"
+                return "$baseUrl$zoom/$x/$y.png"
             }
         }
     }
@@ -397,9 +403,10 @@ fun InteractiveMapScreen(
 
     val activeTileSource: ITileSource = when (currentLayer) {
         MapLayerType.ROADMAP -> googleRoadmapTileSource
-        MapLayerType.IGN_BASE -> ignBaseTileSource
         MapLayerType.HYBRID -> googleSatelliteTileSource
         MapLayerType.TERRAIN -> googleTerrainTileSource
+        MapLayerType.CARTO_VOYAGER -> cartoVoyagerTileSource
+        MapLayerType.OPEN_STREET_MAP -> TileSourceFactory.MAPNIK
     }
 
     var osmMapViewRef by remember { mutableStateOf<MapView?>(null) }
