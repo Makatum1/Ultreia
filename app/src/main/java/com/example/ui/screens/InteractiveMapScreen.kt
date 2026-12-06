@@ -625,26 +625,16 @@ fun InteractiveMapScreen(
             }
         }
 
-        // MAPA NATIVO OSMDROID CON CACHÉ PERSISTENTE EN EL TELÉFONO
+        // MAPA NATIVO OSMDROID (MISMA CONFIGURACIÓN QUE TRAVELCASH)
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("osmdroid_map_view"),
             factory = { ctx ->
-                try {
-                    val appCtx = ctx.applicationContext
-                    val osmDir = java.io.File(appCtx.filesDir, "osmdroid").apply { mkdirs() }
-                    val tilesDir = java.io.File(osmDir, "tiles").apply { mkdirs() }
-                    val cfg = Configuration.getInstance()
-                    cfg.osmdroidBasePath = osmDir
-                    cfg.osmdroidTileCache = tilesDir
-                    val prefs = appCtx.getSharedPreferences("osmdroid_prefs", Context.MODE_PRIVATE)
-                    cfg.load(appCtx, prefs)
-                    cfg.userAgentValue =
-                        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 UltreiaApp/1.0"
-                    cfg.tileFileSystemCacheMaxBytes = 80L * 1024L * 1024L
-                    cfg.tileFileSystemCacheTrimBytes = 70L * 1024L * 1024L
-                } catch (_: Exception) {}
+                val prefs = ctx.getSharedPreferences("osmdroid_prefs", Context.MODE_PRIVATE)
+                Configuration.getInstance().load(ctx, prefs)
+                Configuration.getInstance().userAgentValue =
+                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 UltreiaApp/1.0"
 
                 MapView(ctx).apply {
                     setTileSource(activeTileSource)
@@ -1091,6 +1081,23 @@ fun InteractiveMapScreen(
                     .testTag("btn_my_location")
             ) {
                 Icon(Icons.Default.MyLocation, contentDescription = "Mi Ubicación")
+            }
+
+            // Botón Ajustar a la ruta completa
+            SmallFloatingActionButton(
+                onClick = {
+                    val allPts = stageItems.flatMap { it.points }
+                    if (allPts.isNotEmpty()) {
+                        fitOsmPoints(osmMapViewRef, allPts, animate = true)
+                    }
+                },
+                containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = CaminoBlue,
+                modifier = Modifier
+                    .shadow(4.dp, CircleShape)
+                    .testTag("btn_fit_route")
+            ) {
+                Icon(Icons.Default.FitScreen, contentDescription = "Ajustar a la ruta")
             }
 
             // Controles de Zoom (+ / -)
