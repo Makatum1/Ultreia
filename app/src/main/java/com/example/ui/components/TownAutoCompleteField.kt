@@ -107,7 +107,7 @@ fun TownAutoCompleteField(
                     onDismissRequest = { expanded = false },
                     modifier = Modifier.widthIn(max = 340.dp)
                 ) {
-                    suggestions.take(6).forEach { place ->
+                    suggestions.take(8).forEach { place ->
                         val selectedText = if (place.locality.isNotBlank() && place.locality != "Diccionario local") {
                             "${place.displayName}, ${place.locality}"
                         } else {
@@ -150,6 +150,8 @@ fun TownAutoCompleteField(
                             },
                             onClick = {
                                 dismissedByUser = true
+                                TownCoordinates.rememberPlaceCoordinates(selectedText, place.lat, place.lon, context)
+                                TownCoordinates.rememberPlaceCoordinates(place.displayName, place.lat, place.lon, context)
                                 onValueChange(selectedText)
                                 expanded = false
                                 keyboardController?.hide()

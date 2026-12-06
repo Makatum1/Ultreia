@@ -20,7 +20,7 @@ object PhotonGeocodingService {
     fun searchPlaces(
         query: String,
         lang: String = "default",
-        limit: Int = 8,
+        limit: Int = 12,
         biasLat: Double? = null,
         biasLon: Double? = null
     ): ProviderSearchResult {

@@ -548,7 +548,6 @@ object TownCoordinates {
                     val fullNorm = normalizeSearchText("${cand.displayName} ${cand.locality}")
                     val nearKnownCamino = knownCaminoCoord != null &&
                         approxDistKm(knownCaminoCoord.first, knownCaminoCoord.second, cand.lat, cand.lon) <= 15.0
-                    val isStreetOrIndustrial = cand.placeType == "Dirección" || cand.placeType == "Industrial"
                     val baseScore = when {
                         cNorm == qNorm -> 0
                         cNorm.startsWith(qNorm) -> 1
@@ -556,11 +555,11 @@ object TownCoordinates {
                         qTokens.any { cNorm.contains(it) } -> 3
                         else -> 4
                     }
-                    baseScore + (if (isStreetOrIndustrial) 2 else 0) - (if (nearKnownCamino) 2 else 0)
+                    baseScore - (if (nearKnownCamino) 1 else 0)
                 },
                 { cand -> cand.distanceKm ?: 99999.0 }
             )
-        ).take(8)
+        ).take(10)
 
         val statusMessage = when {
             bothRemoteFailed -> {
@@ -602,10 +601,53 @@ object TownCoordinates {
         }
     }
 
+    @Volatile
+    private var persistentCacheLoaded = false
+
+    private fun ensureCacheLoaded(context: Context?) {
+        if (persistentCacheLoaded || context == null) return
+        synchronized(this) {
+            if (persistentCacheLoaded) return
+            try {
+                val prefs = context.applicationContext.getSharedPreferences("ultreia_geocache", Context.MODE_PRIVATE)
+                for ((k, v) in prefs.all) {
+                    val str = v as? String ?: continue
+                    val parts = str.split(",")
+                    if (parts.size == 2) {
+                        val lat = parts[0].toDoubleOrNull()
+                        val lon = parts[1].toDoubleOrNull()
+                        if (lat != null && lon != null) {
+                            geocodedCache.putIfAbsent(k, Pair(lat, lon))
+                        }
+                    }
+                }
+            } catch (_: Exception) {}
+            persistentCacheLoaded = true
+        }
+    }
+
+    fun rememberPlaceCoordinates(name: String, lat: Double, lon: Double, context: Context? = null) {
+        val clean = normalizeSearchText(name)
+        val rawLower = name.trim().lowercase()
+        val pair = Pair(lat, lon)
+        if (clean.isNotBlank()) geocodedCache[clean] = pair
+        if (rawLower.isNotBlank()) geocodedCache[rawLower] = pair
+        if (context != null) {
+            try {
+                val prefs = context.applicationContext.getSharedPreferences("ultreia_geocache", Context.MODE_PRIVATE)
+                prefs.edit().apply {
+                    if (clean.isNotBlank()) putString(clean, "$lat,$lon")
+                    if (rawLower.isNotBlank()) putString(rawLower, "$lat,$lon")
+                }.apply()
+            } catch (_: Exception) {}
+        }
+    }
+
     /**
      * Sustituye las coincidencias parciales ambiguas por coincidencia exacta o confirmada en caché/Geocoder.
      */
     fun findCoordinates(name: String, context: Context? = null): Pair<Double, Double>? {
+        ensureCacheLoaded(context)
         val clean = normalizeSearchText(name)
         if (clean.isBlank()) return null
         if (COORDINATES.containsKey(clean)) return COORDINATES[clean]
@@ -616,6 +658,13 @@ object TownCoordinates {
         if (geocodedCache.containsKey(clean)) return geocodedCache[clean]
         if (geocodedCache.containsKey(name.trim().lowercase())) return geocodedCache[name.trim().lowercase()]
 
+        val primaryPart = name.substringBefore(",").trim()
+        val primaryClean = normalizeSearchText(primaryPart)
+        if (primaryClean.isNotBlank() && primaryClean != clean) {
+            if (COORDINATES.containsKey(primaryClean)) return COORDINATES[primaryClean]
+            if (geocodedCache.containsKey(primaryClean)) return geocodedCache[primaryClean]
+        }
+
         if (context != null) {
             try {
                 if (android.location.Geocoder.isPresent()) {
@@ -624,10 +673,8 @@ object TownCoordinates {
                     val list = geocoder.getFromLocationName(name, 1)
                     if (!list.isNullOrEmpty()) {
                         val addr = list[0]
-                        val pair = Pair(addr.latitude, addr.longitude)
-                        geocodedCache[clean] = pair
-                        geocodedCache[name.trim().lowercase()] = pair
-                        return pair
+                        rememberPlaceCoordinates(name, addr.latitude, addr.longitude, context)
+                        return Pair(addr.latitude, addr.longitude)
                     }
                 }
             } catch (_: Exception) {}

@@ -26,8 +26,8 @@ object GeoapifyGeocodingService {
     fun searchPlaces(
         query: String,
         apiKey: String,
-        lang: String = "es",
-        limit: Int = 8,
+        lang: String = "",
+        limit: Int = 12,
         biasLat: Double? = null,
         biasLon: Double? = null
     ): ProviderSearchResult {
@@ -42,11 +42,14 @@ object GeoapifyGeocodingService {
 
         return try {
             val encodedText = URLEncoder.encode(cleanQuery, "UTF-8")
-            val safeLang = lang.take(2).lowercase().ifBlank { "es" }
             val sb = StringBuilder(
                 "https://api.geoapify.com/v1/geocode/autocomplete" +
-                    "?text=$encodedText&limit=$limit&lang=$safeLang&format=json&apiKey=$cleanKey"
+                    "?text=$encodedText&limit=$limit&format=json&apiKey=$cleanKey"
             )
+            val safeLang = lang.take(2).lowercase()
+            if (safeLang.isNotBlank()) {
+                sb.append("&lang=$safeLang")
+            }
             if (biasLat != null && biasLon != null) {
                 sb.append("&bias=proximity:$biasLon,$biasLat")
             }

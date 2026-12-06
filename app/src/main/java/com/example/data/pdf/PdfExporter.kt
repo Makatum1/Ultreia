@@ -2502,7 +2502,15 @@ object PdfExporter {
         }
     }
 
-    private fun drawMapPin(canvas: Canvas, x: Float, y: Float, color: Int, label: String): RectF {
+    private fun drawMapPin(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        color: Int,
+        label: String,
+        bounds: RectF? = null,
+        occupiedRects: List<RectF> = emptyList()
+    ): RectF {
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         p.color = Color.WHITE
         canvas.drawCircle(x, y, 5.5f, p)
@@ -2512,11 +2520,28 @@ object PdfExporter {
         p.textSize = 7.5f
         p.typeface = pdfTypeface(true)
         val textW = p.measureText(label)
-        val badgeRect = RectF(x - textW / 2 - 4f, y - 16f, x + textW / 2 + 4f, y - 5f)
+        val pillW = textW + 8f
+        val pillH = 11f
+        val candidates = listOf(
+            RectF(x - pillW / 2f, y - 16f, x + pillW / 2f, y - 16f + pillH),
+            RectF(x - pillW / 2f, y + 6f, x + pillW / 2f, y + 6f + pillH),
+            RectF(x + 7f, y - pillH / 2f, x + 7f + pillW, y + pillH / 2f),
+            RectF(x - pillW - 7f, y - pillH / 2f, x - 7f, y + pillH / 2f)
+        )
+        val badgeRect = candidates.firstOrNull { cand ->
+            val inBounds = bounds == null || (
+                cand.left >= bounds.left + 3f &&
+                    cand.right <= bounds.right - 3f &&
+                    cand.top >= bounds.top + 3f &&
+                    cand.bottom <= bounds.bottom - 3f
+                )
+            inBounds && occupiedRects.none { RectF.intersects(it, cand) }
+        } ?: candidates.first()
+
         p.color = Color.argb(230, 15, 23, 42)
         canvas.drawRoundRect(badgeRect, 3f, 3f, p)
         p.color = Color.WHITE
-        canvas.drawText(label, x - textW / 2, y - 7.5f, p)
+        canvas.drawText(label, badgeRect.left + 4f, badgeRect.bottom - 2.5f, p)
         return badgeRect
     }
 
@@ -2814,26 +2839,29 @@ object PdfExporter {
             }
         }
 
-        // Marcadores claros de INICIO y FIN
+        // Marcadores claros de INICIO y FIN sin solaparse entre sí ni con la cota
         val pStart = points.first()
         val startLabel = if (stage.origin.isNotBlank()) "INICIO: ${stage.origin}" else "INICIO"
-        occupiedRects.add(drawMapPin(canvas, projectX(pStart.lon), projectY(pStart.lat), COLOR_EMERALD, startLabel))
+        occupiedRects.add(drawMapPin(canvas, projectX(pStart.lon), projectY(pStart.lat), COLOR_EMERALD, startLabel, bounds, occupiedRects))
 
         val pEnd = points.last()
         val endLabel = if (stage.destination.isNotBlank()) "FIN: ${stage.destination}" else "FIN"
-        occupiedRects.add(drawMapPin(canvas, projectX(pEnd.lon), projectY(pEnd.lat), COLOR_GOLD_DARK, endLabel))
+        occupiedRects.add(drawMapPin(canvas, projectX(pEnd.lon), projectY(pEnd.lat), COLOR_GOLD_DARK, endLabel, bounds, occupiedRects))
 
-        // Nombres de 5-8 localidades relevantes sin solaparse y legibles sobre satélite
-        PdfSatelliteMapHelper.drawNonOverlappingSatelliteTownLabels(
-            canvas = canvas,
-            bounds = bounds,
-            points = points,
-            stages = listOf(stage),
-            totalKm = stage.distanceKm,
-            occupiedRects = occupiedRects,
-            projectX = ::projectX,
-            projectY = ::projectY
-        )
+        // Solo añadir pastillas de localidades cuando el mapa base es satélite puro sin nombres propios
+        val hasEmbeddedCartoLabels = satResult.attribution.contains("Geoapify") || satResult.attribution.contains("IGN Base")
+        if (!hasEmbeddedCartoLabels) {
+            PdfSatelliteMapHelper.drawNonOverlappingSatelliteTownLabels(
+                canvas = canvas,
+                bounds = bounds,
+                points = points,
+                stages = emptyList(),
+                totalKm = stage.distanceKm,
+                occupiedRects = occupiedRects,
+                projectX = ::projectX,
+                projectY = ::projectY
+            )
+        }
 
         // Escala gráfica (equivalente en píxeles de tile), rosa de los vientos y créditos
         val zoom = calculateBestZoom(bbMinLat, bbMaxLat, bbMinLon, bbMaxLon, 10, 14, 12)
@@ -3366,16 +3394,33 @@ object PdfExporter {
 
                     val zonePoints = items.flatMap { it.allPoints }
                     val occupiedRects = mutableListOf<RectF>()
-                    PdfSatelliteMapHelper.drawNonOverlappingSatelliteTownLabels(
-                        canvas = canvas,
-                        bounds = mapRect,
-                        points = zonePoints,
-                        stages = emptyList(),
-                        totalKm = 400.0,
-                        occupiedRects = occupiedRects,
-                        projectX = ::px,
-                        projectY = ::py
-                    )
+                    for (item in items) {
+                        if (item.allPoints.isNotEmpty()) {
+                            val first = item.allPoints.first()
+                            val last = item.allPoints.last()
+                            val fx = px(first.lon)
+                            val fy = py(first.lat)
+                            val lx = px(last.lon)
+                            val ly = py(last.lat)
+                            occupiedRects.add(RectF(fx - 6f, fy - 6f, fx + 6f, fy + 6f))
+                            occupiedRects.add(RectF(lx - 6f, ly - 6f, lx + 6f, ly + 6f))
+                        }
+                    }
+                    val globalHasLabels = satResult?.attribution?.let {
+                        it.contains("Geoapify") || it.contains("IGN Base")
+                    } == true
+                    if (!globalHasLabels) {
+                        PdfSatelliteMapHelper.drawNonOverlappingSatelliteTownLabels(
+                            canvas = canvas,
+                            bounds = mapRect,
+                            points = zonePoints,
+                            stages = emptyList(),
+                            totalKm = 400.0,
+                            occupiedRects = occupiedRects,
+                            projectX = ::px,
+                            projectY = ::py
+                        )
+                    }
 
                     val linePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         style = Paint.Style.STROKE
