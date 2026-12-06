@@ -123,12 +123,54 @@ object PdfSatelliteMapHelper {
 
         val bboxStr = String.format(Locale.US, "%.2f,%.2f,%.2f,%.2f", minX, minY, maxX, maxY)
 
+        // 1. Mapa cartográfico detallado con Geoapify (ciudades, carreteras, ríos, pueblos y relieve suave)
+        val geoKey = AiSecurityManager.getEmbeddedGeoapifyApiKey()
+        if (!geoKey.isNullOrBlank()) {
+            val geoW = reqW.coerceAtMost(1200)
+            val geoH = reqH.coerceAtMost(1200)
+            val geoCacheKey = sha256Short("geo_bright_${bboxStr}_${geoW}x${geoH}")
+            memoryCache[geoCacheKey]?.let { cached ->
+                if (!cached.isRecycled) return SatelliteMapResult(cached, "Geoapify © OpenMapTiles · Datos © OpenStreetMap")
+            }
+            val cacheDir = File(context.cacheDir, "satellite_wms")
+            if (!cacheDir.exists()) cacheDir.mkdirs()
+            val geoCacheFile = File(cacheDir, "$geoCacheKey.png")
+            if (geoCacheFile.exists() && geoCacheFile.length() > 1024L) {
+                val bmp = BitmapFactory.decodeFile(geoCacheFile.absolutePath)
+                if (bmp != null) {
+                    memoryCache[geoCacheKey] = bmp
+                    return SatelliteMapResult(bmp, "Geoapify © OpenMapTiles · Datos © OpenStreetMap")
+                }
+            }
+            val staticUrl = String.format(
+                Locale.US,
+                "https://maps.geoapify.com/v1/staticmap?style=osm-bright&width=%d&height=%d&area=rect:%.5f,%.5f,%.5f,%.5f&apiKey=%s",
+                geoW,
+                geoH,
+                minLon, minLat, maxLon, maxLat,
+                geoKey
+            )
+            val staticBmp = downloadBitmapFromUrl(staticUrl)?.first
+            if (staticBmp != null) {
+                try {
+                    geoCacheFile.outputStream().use { out ->
+                        staticBmp.compress(Bitmap.CompressFormat.PNG, 95, out)
+                    }
+                } catch (_: Exception) {}
+                memoryCache[geoCacheKey] = staticBmp
+                return SatelliteMapResult(staticBmp, "Geoapify © OpenMapTiles · Datos © OpenStreetMap")
+            }
+        }
+
         val inSpain = isInsideSpainCoverage(minLat, maxLat, minLon, maxLon)
         val touchesSpain = (minLat <= 43.9 && maxLat >= 35.8 && minLon <= 4.5 && maxLon >= -9.4) ||
             (minLat <= 29.6 && maxLat >= 27.4 && minLon <= -13.2 && maxLon >= -18.5)
         val inFrance = !inSpain && isInsideFranceCoverage(minLat, maxLat, minLon, maxLon)
         val inPortugal = !inSpain && isInsidePortugalCoverage(minLat, maxLat, minLon, maxLon)
 
+        val ignBaseUrl = "https://www.ign.es/wms-inspire/ign-base?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
+            "&LAYERS=IGNBaseTodo&STYLES=&FORMAT=image/jpeg" +
+            "&CRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
         val pnoaUrl = "https://www.ign.es/wms-inspire/pnoa-ma?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap" +
             "&LAYERS=OI.OrthoimageCoverage&STYLES=&FORMAT=image/jpeg" +
             "&CRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
@@ -142,23 +184,8 @@ object PdfSatelliteMapHelper {
             "&LAYERS=Ortos2021&STYLES=&FORMAT=image/jpeg" +
             "&CRS=EPSG:3857&BBOX=$bboxStr&WIDTH=$reqW&HEIGHT=$reqH"
 
-        // Fuera de España, Francia y Portugal -> mapa de calles (sin tiles.openstreetmap.org masivo)
+        // Fuera de España, Francia y Portugal si falló Geoapify
         if (!inSpain && !inFrance && !inPortugal && !touchesSpain) {
-            val geoKey = AiSecurityManager.getEmbeddedGeoapifyApiKey()
-            if (!geoKey.isNullOrBlank()) {
-                val staticUrl = String.format(
-                    Locale.US,
-                    "https://maps.geoapify.com/v1/staticmap?style=osm-bright&width=%d&height=%d&area=rect:%.5f,%.5f,%.5f,%.5f&apiKey=%s",
-                    reqW.coerceAtMost(1200),
-                    reqH.coerceAtMost(1200),
-                    minLon, minLat, maxLon, maxLat,
-                    geoKey
-                )
-                val staticBmp = downloadBitmapFromUrl(staticUrl)?.first
-                if (staticBmp != null) {
-                    return SatelliteMapResult(staticBmp, "$ATTRIBUTION_OUTSIDE_STREET · Geoapify")
-                }
-            }
             return SatelliteMapResult(
                 bitmap = null,
                 attribution = ATTRIBUTION_OUTSIDE_STREET,
@@ -167,15 +194,15 @@ object PdfSatelliteMapHelper {
         }
 
         val primaryTag = when {
-            inSpain -> "pnoa"
+            inSpain -> "ign_base"
             inFrance && touchesSpain -> "fr_es"
             inPortugal && touchesSpain -> "pt_es"
             inFrance -> "fr"
             inPortugal -> "pt"
-            else -> "pnoa"
+            else -> "ign_base"
         }
         val attribution = when (primaryTag) {
-            "pnoa" -> ATTRIBUTION_IGN_PNOA
+            "ign_base" -> "© Sistema Cartográfico Nacional (scne.es) · IGN Base (CC BY 4.0)"
             "fr" -> ATTRIBUTION_FR_GEOPF
             "pt" -> ATTRIBUTION_PT_DGT
             "fr_es" -> "$ATTRIBUTION_IGN_PNOA · $ATTRIBUTION_FR_GEOPF"
@@ -200,7 +227,7 @@ object PdfSatelliteMapHelper {
         }
 
         val resultBitmap: Bitmap? = when (primaryTag) {
-            "pnoa" -> downloadBitmapFromUrl(pnoaUrl)?.first
+            "ign_base" -> downloadBitmapFromUrl(ignBaseUrl)?.first ?: downloadBitmapFromUrl(pnoaUrl)?.first
             "fr" -> downloadBitmapFromUrl(frUrl)?.first
             "pt" -> downloadBitmapFromUrl(ptUrl)?.first
             "fr_es" -> compositeBorderSatellite(frUrl, pnoaPngUrl)
