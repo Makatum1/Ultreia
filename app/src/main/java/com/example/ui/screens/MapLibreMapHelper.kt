@@ -56,6 +56,27 @@ private const val LAYER_MARKERS = "ultreia-markers-layer"
 private const val OPENFREEMAP_LIBERTY_URL = "https://tiles.openfreemap.org/styles/liberty"
 private const val OPENFREEMAP_DARK_URL = "https://tiles.openfreemap.org/styles/dark"
 
+fun buildLocalFallbackStyle(isDarkTheme: Boolean): Style.Builder {
+    val bgHex = if (isDarkTheme) "#161B22" else "#E9EEF4"
+    val json = """
+    {
+      "version": 8,
+      "name": "Ultreia Local Fallback",
+      "sources": {},
+      "layers": [
+        {
+          "id": "ultreia-local-bg",
+          "type": "background",
+          "paint": {
+            "background-color": "$bgHex"
+          }
+        }
+      ]
+    }
+    """.trimIndent()
+    return Style.Builder().fromJson(json)
+}
+
 fun buildMapStyleForLayer(layer: MapLayerType, isDarkTheme: Boolean): Style.Builder {
     return when (layer) {
         MapLayerType.ROADMAP -> {

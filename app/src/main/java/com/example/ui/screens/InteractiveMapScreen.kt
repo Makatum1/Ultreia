@@ -303,7 +303,9 @@ fun InteractiveMapScreen(
 
     var showStagesDropdown by remember { mutableStateOf(false) }
     var showLayersMenu by remember { mutableStateOf(false) }
-    var currentLayer by remember { mutableStateOf(MapLayerType.ROADMAP) }
+    var currentLayer by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(MapLayerType.ROADMAP) }
+    var mapLoadError by remember { mutableStateOf<String?>(null) }
+    var styleReloadTrigger by remember { mutableIntStateOf(0) }
 
     // Referencia al MapView, MapLibreMap y Style activos
     var mapViewRef by remember { mutableStateOf<MapView?>(null) }
@@ -345,13 +347,16 @@ fun InteractiveMapScreen(
         String.format(Locale.US, "%.1f", completedKm)
     }
 
-    // Construir lista de rutas/etapas en segundo plano (Dispatchers.Default) sin bloquear el hilo UI
-    val stageItems by produceState(
-        initialValue = emptyList<MapLibreStageItem>(),
+    // Construir lista de rutas/etapas en segundo plano (Dispatchers.Default) sin inventar coordenadas
+    val stageComputation by produceState(
+        initialValue = Pair(emptyList<MapLibreStageItem>(), emptyList<String>()),
         selectedStageIds, sortedStages, filteredTotalStages, allCaminos, caminoColorMap, mapScopeMode, isTotalHidden
     ) {
         value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
             val result = mutableListOf<MapLibreStageItem>()
+            val unlocated = mutableListOf<String>()
+            val unitWord = if (isTravel) "Día" else "Etapa"
+
             if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) {
                 for (stg in sortedStages) {
                     if (!selectedStageIds.contains(stg.id)) continue
@@ -363,17 +368,15 @@ fun InteractiveMapScreen(
                     } else {
                         val startCoord = TownCoordinates.findCoordinates(stg.origin, context)
                         val endCoord = TownCoordinates.findCoordinates(stg.destination, context)
-                        val (sLat, sLon) = when {
-                            startCoord != null -> startCoord
-                            endCoord != null -> Pair(endCoord.first + 0.12, endCoord.second + 0.12)
-                            else -> Pair(42.88 - (stg.dayNumber * 0.06), -8.54 - (stg.dayNumber * 0.09))
+                        if (startCoord != null && endCoord != null) {
+                            listOf(
+                                LatLng(startCoord.first, startCoord.second),
+                                LatLng(endCoord.first, endCoord.second)
+                            )
+                        } else {
+                            unlocated.add("$unitWord ${stg.dayNumber}: ${stg.origin} → ${stg.destination}")
+                            emptyList()
                         }
-                        val (eLat, eLon) = when {
-                            endCoord != null -> endCoord
-                            startCoord != null -> Pair(startCoord.first - 0.12, startCoord.second - 0.12)
-                            else -> Pair(sLat - 0.08, sLon - 0.12)
-                        }
-                        listOf(LatLng(sLat, sLon), LatLng(eLat, eLon))
                     }
                     if (pts.size >= 2) {
                         result.add(MapLibreStageItem(stg, pts, hasGpx, colorHex, camino.title))
@@ -390,17 +393,15 @@ fun InteractiveMapScreen(
                     } else {
                         val startCoord = TownCoordinates.findCoordinates(stg.origin, context)
                         val endCoord = TownCoordinates.findCoordinates(stg.destination, context)
-                        val (sLat, sLon) = when {
-                            startCoord != null -> startCoord
-                            endCoord != null -> Pair(endCoord.first + 0.12, endCoord.second + 0.12)
-                            else -> Pair(42.88 - (stg.dayNumber * 0.06), -8.54 - (stg.dayNumber * 0.09))
+                        if (startCoord != null && endCoord != null) {
+                            listOf(
+                                LatLng(startCoord.first, startCoord.second),
+                                LatLng(endCoord.first, endCoord.second)
+                            )
+                        } else {
+                            unlocated.add("$unitWord ${stg.dayNumber}: ${stg.origin} → ${stg.destination}")
+                            emptyList()
                         }
-                        val (eLat, eLon) = when {
-                            endCoord != null -> endCoord
-                            startCoord != null -> Pair(startCoord.first - 0.12, startCoord.second - 0.12)
-                            else -> Pair(sLat - 0.08, sLon - 0.12)
-                        }
-                        listOf(LatLng(sLat, sLon), LatLng(eLat, eLon))
                     }
                     if (pts.size >= 2) {
                         val cName = allCaminos.find { it.id == stg.caminoId }?.title ?: ""
@@ -408,9 +409,11 @@ fun InteractiveMapScreen(
                     }
                 }
             }
-            result
+            result to unlocated
         }
     }
+    val stageItems = stageComputation.first
+    val unlocatedStageLabels = stageComputation.second
 
     val stageLookup = remember(stageItems) {
         stageItems.associate { it.stage.id to it.stage }
@@ -419,10 +422,23 @@ fun InteractiveMapScreen(
     val currentItemsState by rememberUpdatedState(stageItems)
     val currentScopeState by rememberUpdatedState(mapScopeMode)
 
-    // Cargar/actualizar estilo MapLibre cuando cambia la capa o el tema claro/oscuro
-    LaunchedEffect(mapLibreMapRef, currentLayer, isDarkTheme) {
+    // Cargar estilo local inmediato (para ver GPX siempre) y luego el estilo remoto seleccionado
+    LaunchedEffect(mapLibreMapRef, currentLayer, isDarkTheme, styleReloadTrigger) {
         val map = mapLibreMapRef ?: return@LaunchedEffect
+        mapLoadError = null
+        if (currentStyleRef == null) {
+            map.setStyle(buildLocalFallbackStyle(isDarkTheme)) { localStyle ->
+                currentStyleRef = localStyle
+                val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
+                applyMapOverlaysToStyle(context, localStyle, currentItemsState, strokePx)
+                val allPts = currentItemsState.flatMap { it.points }
+                if (allPts.isNotEmpty()) {
+                    fitMapToPoints(map, allPts, animate = false)
+                }
+            }
+        }
         map.setStyle(buildMapStyleForLayer(currentLayer, isDarkTheme)) { loadedStyle ->
+            mapLoadError = null
             currentStyleRef = loadedStyle
             enableMapLibreLocation(context, map, loadedStyle)
             val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
@@ -493,9 +509,20 @@ fun InteractiveMapScreen(
                 }
                 MapView(ctx, options).apply {
                     onCreate(null)
-                    addOnDidFailLoadingMapListener { _ ->
-                        if (currentLayer == MapLayerType.ROADMAP || currentLayer == MapLayerType.DARK) {
-                            currentLayer = MapLayerType.OSM
+                    addOnDidFailLoadingMapListener { errorMsg ->
+                        mapLoadError = errorMsg.ifBlank {
+                            "No se pudo cargar el mapa base (${currentLayer.label})."
+                        }
+                        mapLibreMapRef?.let { map ->
+                            map.setStyle(buildLocalFallbackStyle(isDarkTheme)) { localStyle ->
+                                currentStyleRef = localStyle
+                                val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
+                                applyMapOverlaysToStyle(context, localStyle, currentItemsState, strokePx)
+                                val allPts = currentItemsState.flatMap { it.points }
+                                if (allPts.isNotEmpty()) {
+                                    fitMapToPoints(map, allPts, animate = false)
+                                }
+                            }
                         }
                     }
                     getMapAsync { mapLibre ->
@@ -889,6 +916,68 @@ fun InteractiveMapScreen(
                     .testTag("btn_zoom_out")
             ) {
                 Icon(Icons.Default.Remove, contentDescription = "Alejar zoom")
+            }
+        }
+
+        // Aviso visible si falla el mapa base (las rutas GPX siguen visibles sobre fondo local)
+        if (mapLoadError != null || unlocatedStageLabels.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 10.dp, end = 64.dp, bottom = 108.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                if (mapLoadError != null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f),
+                        shape = RoundedCornerShape(10.dp),
+                        shadowElevation = 4.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Mapa base no disponible (${currentLayer.label}): ${mapLoadError ?: ""}",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                TextButton(
+                                    onClick = {
+                                        mapLoadError = null
+                                        styleReloadTrigger++
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Reintentar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                TextButton(
+                                    onClick = { showLayersMenu = true },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Cambiar capa", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+                if (unlocatedStageLabels.isNotEmpty()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(8.dp),
+                        shadowElevation = 2.dp
+                    ) {
+                        Text(
+                            text = "${unlocatedStageLabels.size} sin ubicación (sin GPX ni pueblo conocido)",
+                            fontSize = 10.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
         }
 
