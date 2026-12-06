@@ -431,25 +431,34 @@ fun InteractiveMapScreen(
     val currentItemsState by rememberUpdatedState(stageItems)
     val currentScopeState by rememberUpdatedState(mapScopeMode)
 
-    // Cargar estilo local inmediato (para ver GPX siempre) y luego el estilo remoto seleccionado
-    LaunchedEffect(mapLibreMapRef, effectiveLayer, isDarkTheme, styleReloadTrigger) {
+    // Cargar estilo seleccionado sin doble setStyle simultáneo, y con respaldo local si tarda >6s
+    LaunchedEffect(mapLibreMapRef, effectiveLayer, styleReloadTrigger) {
         val map = mapLibreMapRef ?: return@LaunchedEffect
         mapLoadError = null
-        if (currentStyleRef == null) {
-            map.setStyle(buildLocalFallbackStyle(isDarkTheme)) { localStyle ->
-                currentStyleRef = localStyle
-                val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
-                applyMapOverlaysToStyle(context, localStyle, currentItemsState, strokePx)
-                val allPts = currentItemsState.flatMap { it.points }
-                if (allPts.isNotEmpty()) {
-                    fitMapToPoints(map, allPts, animate = false)
+        var remoteLoaded = false
+
+        val timeoutJob = launch {
+            kotlinx.coroutines.delay(6500)
+            if (!remoteLoaded) {
+                mapLoadError = "Tiempo de espera agotado cargando ${effectiveLayer.label}. Puedes reintentar o cambiar a Callejero IGN."
+                map.setStyle(buildLocalFallbackStyle(false)) { localStyle ->
+                    currentStyleRef = localStyle
+                    val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
+                    applyMapOverlaysToStyle(context, localStyle, currentItemsState, strokePx)
+                    val allPts = currentItemsState.flatMap { it.points }
+                    if (allPts.isNotEmpty()) {
+                        fitMapToPoints(map, allPts, animate = false)
+                    }
                 }
             }
         }
-        map.setStyle(buildMapStyleForLayer(effectiveLayer, isDarkTheme)) { loadedStyle ->
+
+        map.setStyle(buildMapStyleForLayer(effectiveLayer, false)) { loadedStyle ->
+            remoteLoaded = true
+            timeoutJob.cancel()
             mapLoadError = null
             currentStyleRef = loadedStyle
-            customizeOpenFreeMapStyle(loadedStyle, effectiveLayer, isDarkTheme, showLabels, showTrails)
+            customizeOpenFreeMapStyle(loadedStyle, effectiveLayer, false, showLabels, showTrails)
             enableMapLibreLocation(context, map, loadedStyle)
             val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
             applyMapOverlaysToStyle(context, loadedStyle, currentItemsState, strokePx)
@@ -484,18 +493,12 @@ fun InteractiveMapScreen(
     Box(
         modifier = modifier.fillMaxSize()
     ) {
-        // Ciclo de vida de MapLibre MapView (pausa automáticamente cuando no está visible)
+        // Ciclo de vida de MapLibre MapView (addObserver ya reproduce ON_START/ON_RESUME sin duplicar llamadas)
         DisposableEffect(lifecycleOwner, mapViewRef) {
             val mv = mapViewRef
             if (mv == null) {
                 onDispose { }
             } else {
-                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-                    mv.onStart()
-                }
-                if (lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                    mv.onResume()
-                }
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
                         Lifecycle.Event.ON_START -> mv.onStart()

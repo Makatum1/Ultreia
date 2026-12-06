@@ -170,12 +170,12 @@ class Fase8VerificationTest {
     @Test
     fun mapLibreHelper_attributionsAndEsFrPtSatelliteCoverage_areAccurate() {
         val lightAttr = getAttributionTextForLayer(MapLayerType.ROADMAP, isDarkTheme = false)
-        val darkAttr = getAttributionTextForLayer(MapLayerType.ROADMAP, isDarkTheme = true)
+        val ignAttr = getAttributionTextForLayer(MapLayerType.IGN_BASE, isDarkTheme = false)
         val satAttr = getAttributionTextForLayer(MapLayerType.HYBRID, isDarkTheme = false)
         val terrainAttr = getAttributionTextForLayer(MapLayerType.TERRAIN, isDarkTheme = false)
 
         assertTrue(lightAttr.contains("OpenFreeMap"))
-        assertTrue(darkAttr.contains("Oscuro"))
+        assertTrue(ignAttr.contains("IGN Base"))
         assertTrue(satAttr.contains("scne.es"))
         assertTrue(satAttr.contains("Géoplateforme"))
         assertTrue(satAttr.contains("DGT"))

@@ -35,10 +35,10 @@ import org.maplibre.geojson.LineString
 import org.maplibre.geojson.Point
 
 enum class MapLayerType(val label: String, val iconDescription: String) {
-    ROADMAP("Callejero", "OpenFreeMap Liberty (estilo claro/oscuro)"),
-    DARK("Oscuro", "OpenFreeMap Modo Oscuro"),
+    ROADMAP("Callejero", "OpenFreeMap Liberty (estilo claro)"),
+    IGN_BASE("Callejero IGN", "Mapa callejero IGN España (alta fiabilidad)"),
     HYBRID("Satélite", "Satélite España (IGN), Francia (Géoplateforme) y Portugal (DGT)"),
-    TERRAIN("Relieve", "OpenFreeMap con sombreado de relieve y senderos")
+    TERRAIN("Relieve", "OpenFreeMap con relieve y senderos")
 }
 
 data class MapLibreStageItem(
@@ -99,29 +99,57 @@ fun buildLocalFallbackStyle(isDarkTheme: Boolean): Style.Builder {
     return Style.Builder().fromJson(json)
 }
 
-fun buildMapStyleForLayer(layer: MapLayerType, isDarkTheme: Boolean): Style.Builder {
+fun buildMapStyleForLayer(layer: MapLayerType, isDarkTheme: Boolean = false): Style.Builder {
     return when (layer) {
-        MapLayerType.ROADMAP -> {
-            val url = if (isDarkTheme) OPENFREEMAP_DARK_URL else OPENFREEMAP_LIBERTY_URL
-            Style.Builder().fromUri(url)
-        }
-        MapLayerType.DARK -> Style.Builder().fromUri(OPENFREEMAP_DARK_URL)
+        MapLayerType.ROADMAP -> Style.Builder().fromUri(OPENFREEMAP_LIBERTY_URL)
+        MapLayerType.IGN_BASE -> Style.Builder().fromJson(buildIgnBaseStyleJson())
         MapLayerType.HYBRID -> Style.Builder().fromJson(buildSatelliteStyleJson())
         MapLayerType.TERRAIN -> Style.Builder().fromUri(OPENFREEMAP_LIBERTY_URL)
     }
 }
 
-fun getAttributionTextForLayer(layer: MapLayerType, isDarkTheme: Boolean): String {
+fun getAttributionTextForLayer(layer: MapLayerType, isDarkTheme: Boolean = false): String {
     return when (layer) {
-        MapLayerType.ROADMAP -> if (isDarkTheme) {
-            "OpenFreeMap (Oscuro) © OpenMapTiles · Datos © OpenStreetMap"
-        } else {
-            "OpenFreeMap © OpenMapTiles · Datos © OpenStreetMap"
-        }
-        MapLayerType.DARK -> "OpenFreeMap (Oscuro) © OpenMapTiles · Datos © OpenStreetMap"
+        MapLayerType.ROADMAP -> "OpenFreeMap © OpenMapTiles · Datos © OpenStreetMap"
+        MapLayerType.IGN_BASE -> "© Sistema Cartográfico Nacional (scne.es) · IGN Base (CC BY 4.0)"
         MapLayerType.HYBRID -> "© Sistema Cartográfico Nacional (scne.es) IGN PNOA · © IGN France Géoplateforme · © DGT/SNIG Portugal"
         MapLayerType.TERRAIN -> "OpenFreeMap Relieve © OpenMapTiles · Datos © OpenStreetMap"
     }
+}
+
+private fun buildIgnBaseStyleJson(): String {
+    return """
+    {
+      "version": 8,
+      "name": "Ultreia IGN Base España",
+      "sources": {
+        "ign-base-todo": {
+          "type": "raster",
+          "tiles": [
+            "https://www.ign.es/wmts/ign-base?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=IGNBaseTodo&STYLE=default&FORMAT=image/png&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}"
+          ],
+          "tileSize": 256,
+          "minzoom": 0,
+          "maxzoom": 20,
+          "attribution": "© Sistema Cartográfico Nacional (scne.es) · IGN Base (CC BY 4.0)"
+        }
+      },
+      "layers": [
+        {
+          "id": "ign-base-bg",
+          "type": "background",
+          "paint": { "background-color": "#F1F3F4" }
+        },
+        {
+          "id": "ign-base-layer",
+          "type": "raster",
+          "source": "ign-base-todo",
+          "minzoom": 0,
+          "maxzoom": 22
+        }
+      ]
+    }
+    """.trimIndent()
 }
 
 /**
@@ -230,7 +258,7 @@ fun customizeOpenFreeMapStyle(
     showTrails: Boolean
 ) {
     if (!style.isFullyLoaded) return
-    val isDark = isDarkTheme || layer == MapLayerType.DARK
+    val isDark = false
 
     for (styleLayer in style.layers) {
         val id = styleLayer.id.lowercase()
