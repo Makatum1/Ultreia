@@ -1416,6 +1416,7 @@ fun EditTipsDialog(
 
     var showReplaceConfirmDialog by remember { mutableStateOf(false) }
     var showPasscodeDialog by remember { mutableStateOf(false) }
+    var showMissingGroqKeyDialog by remember { mutableStateOf(false) }
 
     val editTerm = viewModel?.string("edit_btn") ?: "Editar"
     val tipsTitle = if (isTravel) viewModel?.string("trip_tips") ?: "Resumen del Día" else viewModel?.string("stage_tips") ?: "Consejos del Día"
@@ -1451,6 +1452,94 @@ fun EditTipsDialog(
             },
             dismissButton = {
                 TextButton(onClick = { showReplaceConfirmDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
+    if (showMissingGroqKeyDialog && stage != null && viewModel != null) {
+        var groqKeyInput by remember { mutableStateOf("") }
+        var groqKeyVisible by remember { mutableStateOf(false) }
+        var groqKeyError by remember { mutableStateOf<String?>(null) }
+
+        AlertDialog(
+            onDismissRequest = { showMissingGroqKeyDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Key, contentDescription = null, tint = CaminoBlue)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Falta la clave API de Groq", fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Introduce tu clave API de Groq para usar la IA. Se guardará cifrada en este dispositivo y no volverá a pedirse.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = groqKeyInput,
+                        onValueChange = {
+                            groqKeyInput = it
+                            groqKeyError = null
+                        },
+                        label = { Text("Clave API de Groq (gsk_...)") },
+                        singleLine = true,
+                        visualTransformation = if (groqKeyVisible) {
+                            androidx.compose.ui.text.input.VisualTransformation.None
+                        } else {
+                            androidx.compose.ui.text.input.PasswordVisualTransformation()
+                        },
+                        trailingIcon = {
+                            IconButton(onClick = { groqKeyVisible = !groqKeyVisible }) {
+                                Icon(
+                                    imageVector = if (groqKeyVisible) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = if (groqKeyVisible) "Ocultar clave" else "Mostrar clave"
+                                )
+                            }
+                        },
+                        isError = groqKeyError != null,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    if (groqKeyError != null) {
+                        Text(
+                            text = groqKeyError!!,
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val trimmed = groqKeyInput.trim()
+                        if (trimmed.isBlank()) {
+                            groqKeyError = "Introduce una clave API válida."
+                        } else if (!com.example.data.ai.AiSecurityManager.saveGroqApiKey(dialogContext, trimmed)) {
+                            groqKeyError = "No se pudo guardar la clave API."
+                        } else {
+                            viewModel.refreshAiStatus()
+                            showMissingGroqKeyDialog = false
+                            if (tips.isNotBlank()) {
+                                showReplaceConfirmDialog = true
+                            } else {
+                                viewModel.requestAiGeneration(
+                                    stage = stage,
+                                    onNeedsPasscode = { showPasscodeDialog = true },
+                                    onResult = { generated -> tips = generated }
+                                )
+                            }
+                        }
+                    }
+                ) {
+                    Text("Guardar clave")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showMissingGroqKeyDialog = false }) {
                     Text("Cancelar")
                 }
             }
@@ -1582,7 +1671,7 @@ fun EditTipsDialog(
                         onClick = {
                             viewModel.refreshAiStatus()
                             if (!hasGroqKey && !com.example.data.ai.AiSecurityManager.hasGroqApiKey(dialogContext)) {
-                                viewModel.notifyMissingGroqKey()
+                                showMissingGroqKeyDialog = true
                             } else if (tips.isNotBlank()) {
                                 showReplaceConfirmDialog = true
                             } else {
