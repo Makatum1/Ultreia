@@ -107,51 +107,19 @@
     tileLoadedCount = 0;
     tileErrorCount = 0;
 
-    var hasGeo = geoapifyKey && geoapifyKey.length > 0;
-    var geoBrightUrl = hasGeo
-      ? ('https://maps.geoapify.com/v1/tile/osm-bright/{z}/{x}/{y}.png?apiKey=' + encodeURIComponent(geoapifyKey))
-      : null;
     var ignBaseUrl = 'https://www.ign.es/wmts/ign-base?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=IGNBaseTodo&STYLE=default&FORMAT=image/png&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}';
+    var googleRoadmapUrl = 'https://mt{s}.google.com/vt/lyrs=m&hl=es&x={x}&y={y}&z={z}';
+    var googleSatelliteUrl = 'https://mt{s}.google.com/vt/lyrs=y&hl=es&x={x}&y={y}&z={z}';
+    var googleTerrainUrl = 'https://mt{s}.google.com/vt/lyrs=p&hl=es&x={x}&y={y}&z={z}';
 
     if (layerName === 'IGN_BASE') {
       baseGroup.addLayer(attachTileListeners(L.tileLayer(ignBaseUrl, { maxZoom: 20, minZoom: 2 })));
     } else if (layerName === 'HYBRID') {
-      baseGroup.addLayer(attachTileListeners(L.tileLayer.wms('https://cartografia.dgterritorio.gov.pt/wms/ortos2021', {
-        layers: 'Ortos2021',
-        format: 'image/jpeg',
-        transparent: false,
-        version: '1.3.0',
-        bounds: [[36.9, -9.6], [42.2, -6.1]],
-        maxZoom: 19,
-        minZoom: 5
-      })));
-      baseGroup.addLayer(attachTileListeners(L.tileLayer(
-        'https://data.geopf.fr/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTHOIMAGERY.ORTHOPHOTOS&STYLE=normal&TILEMATRIXSET=PM&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}&FORMAT=image/jpeg',
-        { bounds: [[41.3, -5.2], [51.2, 9.7]], maxZoom: 19, minZoom: 5 }
-      )));
-      baseGroup.addLayer(attachTileListeners(L.tileLayer(
-        'https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
-        { bounds: [[35.8, -9.4], [43.9, 4.5]], maxZoom: 20, minZoom: 5 }
-      )));
-      baseGroup.addLayer(attachTileListeners(L.tileLayer(
-        'https://www.ign.es/wmts/pnoa-ma?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=OI.OrthoimageCoverage&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
-        { bounds: [[27.4, -18.5], [29.6, -13.2]], maxZoom: 20, minZoom: 5 }
-      )));
+      baseGroup.addLayer(attachTileListeners(L.tileLayer(googleSatelliteUrl, { subdomains: '0123', maxZoom: 20, minZoom: 2 })));
     } else if (layerName === 'TERRAIN') {
-      if (geoBrightUrl) {
-        baseGroup.addLayer(attachTileListeners(L.tileLayer(geoBrightUrl, { maxZoom: 20, minZoom: 2 })));
-      }
-      baseGroup.addLayer(attachTileListeners(L.tileLayer(
-        'https://www.ign.es/wmts/mapa-raster?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=MTN&STYLE=default&FORMAT=image/jpeg&TILEMATRIXSET=GoogleMapsCompatible&TILEMATRIX={z}&TILEROW={y}&TILECOL={x}',
-        { bounds: [[27.4, -18.5], [43.9, 4.5]], maxZoom: 19, minZoom: 5 }
-      )));
+      baseGroup.addLayer(attachTileListeners(L.tileLayer(googleTerrainUrl, { subdomains: '0123', maxZoom: 20, minZoom: 2 })));
     } else {
-      // ROADMAP: Geoapify OSM Bright con respaldo IGN Base
-      if (geoBrightUrl) {
-        baseGroup.addLayer(attachTileListeners(L.tileLayer(geoBrightUrl, { maxZoom: 20, minZoom: 2 })));
-      } else {
-        baseGroup.addLayer(attachTileListeners(L.tileLayer(ignBaseUrl, { maxZoom: 20, minZoom: 2 })));
-      }
+      baseGroup.addLayer(attachTileListeners(L.tileLayer(googleRoadmapUrl, { subdomains: '0123', maxZoom: 20, minZoom: 2 })));
     }
 
     if (currentStagesPayload.length > 0) {
@@ -334,6 +302,8 @@
     L.marker([lat, lon], { icon: icon, interactive: false }).addTo(userLayer);
     map.setView([lat, lon], Math.max(map.getZoom(), 14), { animate: true });
   };
+
+  window.ultreiaSetLayer('ROADMAP', '', true);
 
   if (window.UltreiaMapBridge) {
     window.UltreiaMapBridge.onMapReady();

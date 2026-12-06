@@ -29,6 +29,14 @@ object MapTileCacheHelper {
     private var cachedClient: OkHttpClient? = null
 
     private val allowedTileHosts = setOf(
+        "mt0.google.com",
+        "mt1.google.com",
+        "mt2.google.com",
+        "mt3.google.com",
+        "a.basemaps.cartocdn.com",
+        "b.basemaps.cartocdn.com",
+        "c.basemaps.cartocdn.com",
+        "d.basemaps.cartocdn.com",
         "maps.geoapify.com",
         "www.ign.es",
         "data.geopf.fr",

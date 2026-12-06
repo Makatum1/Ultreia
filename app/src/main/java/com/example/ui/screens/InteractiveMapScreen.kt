@@ -447,13 +447,8 @@ fun InteractiveMapScreen(
     }
     val stageItems = stageComputation.first
     val unlocatedStageLabels = stageComputation.second
-    val allStagePoints = remember(stageItems) { stageItems.flatMap { it.points } }
-    val satelliteOutsideCoverage = remember(currentLayer, allStagePoints) {
-        currentLayer == MapLayerType.HYBRID &&
-            allStagePoints.isNotEmpty() &&
-            !arePointsInSatSupportedCountries(allStagePoints)
-    }
-    val effectiveLayer = if (satelliteOutsideCoverage) MapLayerType.ROADMAP else currentLayer
+    val satelliteOutsideCoverage = false
+    val effectiveLayer = currentLayer
 
     val stageLookup = remember(stageItems) {
         stageItems.associate { it.stage.id to it.stage }
@@ -541,6 +536,12 @@ fun InteractiveMapScreen(
             }
         }
 
+        // Seguridad: nunca dejar el indicador de carga fijo más de 2 segundos
+        LaunchedEffect(Unit) {
+            kotlinx.coroutines.delay(2000)
+            isMapStyleLoading = false
+        }
+
         // MAPA INTERACTIVO LEAFLET EN WEBVIEW CON CACHÉ PERSISTENTE EN DISCO (80 MB)
         AndroidView(
             modifier = Modifier
@@ -562,47 +563,49 @@ fun InteractiveMapScreen(
                     settings.displayZoomControls = false
                     webViewClient = MapTileCacheHelper.createWebViewClient(ctx)
                     addJavascriptInterface(
-                        object {
-                            @JavascriptInterface
-                            fun onMapReady() {
+                        UltreiaWebMapBridge(
+                            onReady = {
                                 mainHandler.post {
                                     isWebMapReady = true
                                     isMapStyleLoading = false
                                 }
-                            }
-
-                            @JavascriptInterface
-                            fun onTileLoaded() {
+                            },
+                            onTileOk = {
                                 mainHandler.post {
                                     isMapStyleLoading = false
                                     if (mapLoadError != null) {
                                         mapLoadError = null
                                     }
                                 }
-                            }
-
-                            @JavascriptInterface
-                            fun onTileError(message: String) {
+                            },
+                            onTileFail = { message ->
                                 mainHandler.post {
                                     isMapStyleLoading = false
                                     mapLoadError = message.ifBlank {
                                         "No se pudo cargar el mapa base (${currentLayer.label})."
                                     }
                                 }
-                            }
-
-                            @JavascriptInterface
-                            fun onStageClick(stageId: Long) {
+                            },
+                            onStageTap = { stageId ->
                                 mainHandler.post {
                                     currentStageLookup[stageId]?.let { clicked ->
                                         selectedDetailStage = clicked
                                     }
                                 }
                             }
-                        },
+                        ),
                         "UltreiaMapBridge"
                     )
-                    loadUrl("https://appassets.ultreia.local/leaflet/map.html")
+                    val mapHtml = try {
+                        ctx.assets.open("leaflet/map.html").bufferedReader().use { it.readText() }
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    if (mapHtml.isNotBlank()) {
+                        loadDataWithBaseURL("https://appassets.ultreia.local/", mapHtml, "text/html", "UTF-8", null)
+                    } else {
+                        loadUrl("https://appassets.ultreia.local/leaflet/map.html")
+                    }
                 }
                 webViewRef = wv
                 wv
@@ -1080,26 +1083,6 @@ fun InteractiveMapScreen(
             }
         }
 
-        // Atribución cartográfica visible obligatoria (OpenFreeMap / IGN PNOA / Sentinel-2 / OSM)
-        Surface(
-            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.86f),
-            shape = RoundedCornerShape(6.dp),
-            shadowElevation = 2.dp,
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 10.dp, end = 10.dp, bottom = 78.dp)
-                .testTag("map_attribution_badge")
-        ) {
-            Text(
-                text = getAttributionTextForLayer(effectiveLayer, isDarkTheme),
-                fontSize = 9.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-            )
-        }
-
         // TARJETA INFERIOR INTERACTIVA: Muestra resumen de la etapa al pulsar marcador o polyline
         AnimatedVisibility(
             visible = selectedDetailStage != null,
@@ -1542,4 +1525,24 @@ fun InteractiveMapScreen(
             }
         }
     }
+}
+
+@androidx.annotation.Keep
+private class UltreiaWebMapBridge(
+    private val onReady: () -> Unit,
+    private val onTileOk: () -> Unit,
+    private val onTileFail: (String) -> Unit,
+    private val onStageTap: (Long) -> Unit
+) {
+    @JavascriptInterface
+    fun onMapReady() = onReady()
+
+    @JavascriptInterface
+    fun onTileLoaded() = onTileOk()
+
+    @JavascriptInterface
+    fun onTileError(message: String) = onTileFail(message)
+
+    @JavascriptInterface
+    fun onStageClick(stageId: Long) = onStageTap(stageId)
 }
