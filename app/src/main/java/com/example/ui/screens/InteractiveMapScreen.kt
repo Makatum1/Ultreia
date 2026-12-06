@@ -64,6 +64,7 @@ import org.maplibre.android.MapLibre
 import org.maplibre.android.camera.CameraUpdateFactory
 import org.maplibre.android.geometry.LatLng
 import org.maplibre.android.maps.MapLibreMap
+import org.maplibre.android.maps.MapLibreMapOptions
 import org.maplibre.android.maps.MapView
 import org.maplibre.android.maps.Style
 import java.util.Locale
@@ -306,6 +307,7 @@ fun InteractiveMapScreen(
     var showLabels by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     var showTrails by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
     var mapLoadError by remember { mutableStateOf<String?>(null) }
+    var isMapStyleLoading by remember { mutableStateOf(true) }
     var styleReloadTrigger by remember { mutableIntStateOf(0) }
 
     // Referencia al MapView, MapLibreMap y Style activos
@@ -430,16 +432,18 @@ fun InteractiveMapScreen(
     val currentItemsState by rememberUpdatedState(stageItems)
     val currentScopeState by rememberUpdatedState(mapScopeMode)
 
-    // Cargar estilo seleccionado sin doble setStyle simultáneo, y con respaldo local si tarda >6s
+    // Cargar estilo seleccionado sin doble setStyle simultáneo, y con respaldo local si tarda >6,5s
     LaunchedEffect(mapLibreMapRef, effectiveLayer, styleReloadTrigger) {
         val map = mapLibreMapRef ?: return@LaunchedEffect
         mapLoadError = null
+        isMapStyleLoading = true
         var remoteLoaded = false
 
         val timeoutJob = launch {
             kotlinx.coroutines.delay(6500)
             if (!remoteLoaded) {
-                mapLoadError = "Tiempo de espera agotado cargando ${effectiveLayer.label}. Puedes reintentar o cambiar a Callejero IGN."
+                isMapStyleLoading = false
+                mapLoadError = "Tiempo de espera agotado cargando ${effectiveLayer.label}. Puedes reintentar o usar Callejero IGN."
                 map.setStyle(buildLocalFallbackStyle(false)) { localStyle ->
                     currentStyleRef = localStyle
                     val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
@@ -454,6 +458,7 @@ fun InteractiveMapScreen(
 
         map.setStyle(buildMapStyleForLayer(effectiveLayer, false)) { loadedStyle ->
             remoteLoaded = true
+            isMapStyleLoading = false
             timeoutJob.cancel()
             mapLoadError = null
             currentStyleRef = loadedStyle
@@ -533,24 +538,30 @@ fun InteractiveMapScreen(
             }
         }
 
-        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + MAPLIBRE (LAYOUT EXPLICITO MATCH_PARENT)
+        // MAPA NATIVO INTERACTIVO JETPACK COMPOSE + MAPLIBRE (TEXTURE MODE + SIN FOREGROUND CREMA)
         AndroidView(
             modifier = Modifier
                 .fillMaxSize()
                 .testTag("maplibre_map_view"),
             factory = { ctx ->
-                MapView(ctx).apply {
+                val options = MapLibreMapOptions.createFromAttributes(ctx).apply {
+                    textureMode(true)
+                    foregroundLoadColor(android.graphics.Color.TRANSPARENT)
+                }
+                MapView(ctx, options).apply {
                     layoutParams = android.view.ViewGroup.LayoutParams(
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT,
                         android.view.ViewGroup.LayoutParams.MATCH_PARENT
                     )
+                    foreground = null
                     onCreate(null)
                     addOnDidFailLoadingMapListener { errorMsg ->
+                        isMapStyleLoading = false
                         mapLoadError = errorMsg.ifBlank {
                             "No se pudo cargar el mapa base (${currentLayer.label})."
                         }
                         mapLibreMapRef?.let { map ->
-                            map.setStyle(buildLocalFallbackStyle(isDarkTheme)) { localStyle ->
+                            map.setStyle(buildLocalFallbackStyle(false)) { localStyle ->
                                 currentStyleRef = localStyle
                                 val strokePx = if (currentScopeState == MapScopeMode.CURRENT_CAMINO) 5.5f else 4.8f
                                 applyMapOverlaysToStyle(context, localStyle, currentItemsState, strokePx)
@@ -976,14 +987,34 @@ fun InteractiveMapScreen(
             }
         }
 
-        // Aviso visible si falla el mapa base, satélite fuera de cobertura o etapas sin ubicación
-        if (mapLoadError != null || unlocatedStageLabels.isNotEmpty() || satelliteOutsideCoverage) {
+        // Indicador ligero mientras carga el mapa base + avisos de error/cobertura/sin ubicación
+        if (isMapStyleLoading || mapLoadError != null || unlocatedStageLabels.isNotEmpty() || satelliteOutsideCoverage) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
                     .padding(start = 10.dp, end = 64.dp, bottom = 108.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                if (isMapStyleLoading && mapLoadError == null) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
+                        shape = RoundedCornerShape(8.dp),
+                        shadowElevation = 2.dp
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                            Text(
+                                text = "Cargando ${effectiveLayer.label}...",
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
                 if (mapLoadError != null) {
                     Surface(
                         color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.95f),
@@ -1011,11 +1042,22 @@ fun InteractiveMapScreen(
                                 ) {
                                     Text("Reintentar", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
+                                if (currentLayer != MapLayerType.IGN_BASE) {
+                                    TextButton(
+                                        onClick = {
+                                            mapLoadError = null
+                                            currentLayer = MapLayerType.IGN_BASE
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                                    ) {
+                                        Text("Usar Callejero IGN", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
                                 TextButton(
                                     onClick = { showLayersMenu = true },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
                                 ) {
-                                    Text("Cambiar capa", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    Text("Capas", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

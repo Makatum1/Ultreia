@@ -78,6 +78,7 @@ fun CaminoDetailScreen(
     }
 
     Scaffold(
+        containerColor = if (selectedTab == 1) Color.Transparent else MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
                 title = {

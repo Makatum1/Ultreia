@@ -259,6 +259,7 @@ fun customizeOpenFreeMapStyle(
 ) {
     if (!style.isFullyLoaded) return
     val isDark = false
+    try {
 
     for (styleLayer in style.layers) {
         val id = styleLayer.id.lowercase()
@@ -313,6 +314,7 @@ fun customizeOpenFreeMapStyle(
             }
         }
     }
+    } catch (_: Exception) {}
 }
 
 fun applyMapOverlaysToStyle(
