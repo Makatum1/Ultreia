@@ -1,8 +1,19 @@
 ﻿package com.example.ui.screens
 
 import android.content.Context
+import com.example.data.geo.GeoapifyGeocodingService
+import com.example.data.geo.PhotonGeocodingService
+import com.example.data.geo.PlaceCandidate
+import com.example.data.geo.PlaceSearchOutcome
+import com.example.data.geo.ProviderSearchResult
+import com.example.data.geo.ProviderStatus
 import com.example.data.model.GpxPoint
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
 import java.util.Locale
+import kotlin.math.*
 
 object TownCoordinates {
     private val COORDINATES = mapOf(
@@ -385,105 +396,222 @@ object TownCoordinates {
         return dp[b.length]
     }
 
-    fun searchTowns(query: String, context: Context? = null): List<String> {
+    suspend fun searchPlacesAsync(
+        query: String,
+        context: Context? = null,
+        biasLat: Double? = null,
+        biasLon: Double? = null
+    ): PlaceSearchOutcome {
         val qNorm = normalizeSearchText(query)
-        if (qNorm.length < 2) return emptyList()
+        if (qNorm.length < 2) return PlaceSearchOutcome(emptyList())
 
-        val results = mutableListOf<String>()
-        val seen = mutableSetOf<String>()
+        val lang = Locale.getDefault().language.ifBlank { "es" }
+        val geoKey = com.example.data.ai.AiSecurityManager.getEmbeddedGeoapifyApiKey().orEmpty()
 
-        // 1. Búsqueda prioritaria con Geoapify (clave incorporada cifrada al compilar)
-        val geoKey = com.example.data.ai.AiSecurityManager.getEmbeddedGeoapifyApiKey()
-        if (!geoKey.isNullOrBlank()) {
-            val lang = Locale.getDefault().language.ifBlank { "es" }
-            val geoResults = com.example.data.geo.GeoapifyGeocodingService.searchAutocomplete(
-                query = query,
-                apiKey = geoKey,
-                lang = lang,
-                limit = 8
-            )
-            for (place in geoResults) {
-                val normLabel = normalizeSearchText(place.displayName)
-                if (seen.add(normLabel)) {
-                    results.add(place.displayName)
-                    geocodedCache.putIfAbsent(normLabel, Pair(place.lat, place.lon))
-                    geocodedCache.putIfAbsent(place.displayName.lowercase(), Pair(place.lat, place.lon))
-                }
+        // Lanzar Geoapify y Photon en paralelo
+        val (geoRes, photonRes) = coroutineScope {
+            val geoDeferred = async(Dispatchers.IO) {
+                GeoapifyGeocodingService.searchPlaces(
+                    query = query,
+                    apiKey = geoKey,
+                    lang = lang,
+                    limit = 8,
+                    biasLat = biasLat,
+                    biasLon = biasLon
+                )
             }
+            val photonDeferred = async(Dispatchers.IO) {
+                PhotonGeocodingService.searchPlaces(
+                    query = query,
+                    lang = lang,
+                    limit = 8,
+                    biasLat = biasLat,
+                    biasLon = biasLon
+                )
+            }
+            geoDeferred.await() to photonDeferred.await()
         }
 
-        // 2. Búsqueda local tolerante a tildes, orden cambiado y erratas sobre el diccionario del Camino
-        val queryTokens = qNorm.split(" ").filter { it.isNotBlank() }
-        val scoredLocal = mutableListOf<Pair<Int, String>>()
-        for (k in COORDINATES.keys) {
-            val kNorm = normalizeSearchText(k)
-            val kTokens = kNorm.split(" ").filter { it.isNotBlank() }
-            val allTokensMatch = queryTokens.all { qt ->
-                kTokens.any { kt ->
-                    kt.contains(qt) ||
-                        (qt.length >= 4 && levenshtein(qt, kt) <= 1) ||
-                        (qt.length >= 7 && levenshtein(qt, kt) <= 2)
-                }
-            }
-            if (kNorm.contains(qNorm) || allTokensMatch) {
-                val score = when {
-                    kNorm.startsWith(qNorm) -> 0
-                    kNorm.contains(qNorm) -> 1
-                    else -> 2
-                }
-                val formatted = k.split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
-                scoredLocal.add(score to formatted)
-            }
-        }
-        for ((_, formatted) in scoredLocal.sortedBy { it.first }) {
-            if (results.size >= 8) break
-            if (seen.add(normalizeSearchText(formatted))) {
-                results.add(formatted)
-            }
-        }
+        val combined = mutableListOf<PlaceCandidate>()
+        combined.addAll(geoRes.places)
+        combined.addAll(photonRes.places)
 
-        // 3. Respaldo con Android Geocoder si aún hay pocos resultados
-        if (context != null && results.size < 5) {
-            try {
-                if (android.location.Geocoder.isPresent()) {
-                    val geocoder = android.location.Geocoder(context, Locale.getDefault())
-                    @Suppress("DEPRECATION")
-                    val list = geocoder.getFromLocationName(query, 5)
-                    if (!list.isNullOrEmpty()) {
-                        for (addr in list) {
-                            val name = addr.locality
-                                ?: addr.subAdminArea
-                                ?: addr.featureName
-                                ?: addr.adminArea
-                            if (!name.isNullOrBlank()) {
-                                val fullName = if (!addr.adminArea.isNullOrBlank() && addr.adminArea != name) {
-                                    "$name, ${addr.adminArea}"
-                                } else {
-                                    name
-                                }
-                                if (seen.add(normalizeSearchText(fullName))) {
-                                    results.add(fullName)
-                                    geocodedCache.putIfAbsent(name.lowercase(), Pair(addr.latitude, addr.longitude))
-                                    geocodedCache.putIfAbsent(fullName.lowercase(), Pair(addr.latitude, addr.longitude))
-                                    geocodedCache.putIfAbsent(normalizeSearchText(fullName), Pair(addr.latitude, addr.longitude))
+        val bothRemoteFailed = (geoRes.status != ProviderStatus.OK && geoRes.status != ProviderStatus.NO_RESULTS) &&
+            (photonRes.status != ProviderStatus.OK && photonRes.status != ProviderStatus.NO_RESULTS)
+
+        // Respaldo con diccionario local + Geocoder de Android si hay pocos resultados o fallaron los proveedores remotos
+        if (combined.size < 3 || bothRemoteFailed) {
+            val queryTokens = qNorm.split(" ").filter { it.isNotBlank() }
+            for ((k, coord) in COORDINATES) {
+                val kNorm = normalizeSearchText(k)
+                val kTokens = kNorm.split(" ").filter { it.isNotBlank() }
+                val allTokensMatch = queryTokens.isNotEmpty() && queryTokens.all { qt ->
+                    kTokens.any { kt ->
+                        kt.contains(qt) ||
+                            (qt.length >= 4 && levenshtein(qt, kt) <= 1) ||
+                            (qt.length >= 7 && levenshtein(qt, kt) <= 2)
+                    }
+                }
+                if (kNorm.contains(qNorm) || allTokensMatch) {
+                    val formatted = k.split(" ").joinToString(" ") { it.replaceFirstChar { c -> c.uppercase() } }
+                    combined.add(
+                        PlaceCandidate(
+                            displayName = formatted,
+                            placeType = "Localidad del Camino",
+                            locality = "Diccionario local",
+                            lat = coord.first,
+                            lon = coord.second,
+                            source = "Local"
+                        )
+                    )
+                }
+            }
+
+            if (context != null && combined.size < 4) {
+                try {
+                    if (android.location.Geocoder.isPresent()) {
+                        val geocoder = android.location.Geocoder(context, Locale.getDefault())
+                        @Suppress("DEPRECATION")
+                        val list = geocoder.getFromLocationName(query, 5)
+                        if (!list.isNullOrEmpty()) {
+                            for (addr in list) {
+                                val name = addr.featureName
+                                    ?: addr.locality
+                                    ?: addr.subAdminArea
+                                    ?: addr.adminArea
+                                if (!name.isNullOrBlank()) {
+                                    val loc = listOfNotNull(addr.locality, addr.adminArea, addr.countryName)
+                                        .filter { it.isNotBlank() && !it.equals(name, ignoreCase = true) }
+                                        .distinct()
+                                        .joinToString(", ")
+                                    combined.add(
+                                        PlaceCandidate(
+                                            displayName = name,
+                                            placeType = "Android Geocoder",
+                                            locality = loc,
+                                            lat = addr.latitude,
+                                            lon = addr.longitude,
+                                            source = "Android"
+                                        )
+                                    )
                                 }
                             }
                         }
                     }
-                }
-            } catch (_: Exception) {}
+                } catch (_: Exception) {}
+            }
         }
 
-        return results.take(8)
+        // Quitar duplicados (nombre normalizado igual o muy cercano geográficamente) y calcular distancia
+        val deduped = mutableListOf<PlaceCandidate>()
+        for (cand in combined) {
+            val candNorm = normalizeSearchText(cand.displayName)
+            val alreadyExists = deduped.any { existing ->
+                val exNorm = normalizeSearchText(existing.displayName)
+                val sameName = candNorm == exNorm ||
+                    (candNorm.length >= 5 && exNorm.length >= 5 && (candNorm.contains(exNorm) || exNorm.contains(candNorm)))
+                val distMeters = approxDistKm(cand.lat, cand.lon, existing.lat, existing.lon) * 1000.0
+                sameName && distMeters < 350.0
+            }
+            if (!alreadyExists) {
+                val distKm = if (biasLat != null && biasLon != null) {
+                    approxDistKm(biasLat, biasLon, cand.lat, cand.lon)
+                } else null
+                val withDist = cand.copy(distanceKm = distKm)
+                deduped.add(withDist)
+
+                // Guardar en caché confirmada
+                val fullLabel = if (cand.locality.isNotBlank() && cand.locality != "Diccionario local") {
+                    "${cand.displayName}, ${cand.locality}"
+                } else {
+                    cand.displayName
+                }
+                geocodedCache.putIfAbsent(candNorm, Pair(cand.lat, cand.lon))
+                geocodedCache.putIfAbsent(cand.displayName.lowercase(), Pair(cand.lat, cand.lon))
+                geocodedCache.putIfAbsent(fullLabel.lowercase(), Pair(cand.lat, cand.lon))
+                geocodedCache.putIfAbsent(normalizeSearchText(fullLabel), Pair(cand.lat, cand.lon))
+            }
+        }
+
+        // Ordenar por parecido del nombre, relevancia de tipo (localidad/POI sobre calle) y cercanía
+        val qTokens = qNorm.split(" ").filter { it.isNotBlank() }
+        val knownCaminoCoord = COORDINATES.entries.firstOrNull { (k, _) ->
+            val kNorm = normalizeSearchText(k)
+            kNorm == qNorm || (qNorm.length >= 5 && levenshtein(qNorm, kNorm) <= 1) ||
+                qTokens.all { qt -> kNorm.split(" ").any { kt -> kt == qt || (qt.length >= 5 && levenshtein(qt, kt) <= 1) } }
+        }?.value
+
+        val sorted = deduped.sortedWith(
+            compareBy<PlaceCandidate>(
+                { cand ->
+                    val cNorm = normalizeSearchText(cand.displayName)
+                    val fullNorm = normalizeSearchText("${cand.displayName} ${cand.locality}")
+                    val nearKnownCamino = knownCaminoCoord != null &&
+                        approxDistKm(knownCaminoCoord.first, knownCaminoCoord.second, cand.lat, cand.lon) <= 15.0
+                    val isStreetOrIndustrial = cand.placeType == "Dirección" || cand.placeType == "Industrial"
+                    val baseScore = when {
+                        cNorm == qNorm -> 0
+                        cNorm.startsWith(qNorm) -> 1
+                        qTokens.all { fullNorm.contains(it) } -> 2
+                        qTokens.any { cNorm.contains(it) } -> 3
+                        else -> 4
+                    }
+                    baseScore + (if (isStreetOrIndustrial) 2 else 0) - (if (nearKnownCamino) 2 else 0)
+                },
+                { cand -> cand.distanceKm ?: 99999.0 }
+            )
+        ).take(8)
+
+        val statusMessage = when {
+            bothRemoteFailed -> {
+                val statuses = listOf(geoRes.status, photonRes.status)
+                when {
+                    statuses.all { it == ProviderStatus.NO_CONNECTION } ->
+                        "Sin conexión a Internet. Mostrando búsqueda de respaldo local."
+                    statuses.any { it == ProviderStatus.QUOTA_EXCEEDED } ->
+                        "Cuota de búsqueda agotada en proveedores. Mostrando respaldo local."
+                    else ->
+                        "Proveedores de búsqueda temporalmente caídos. Mostrando respaldo local."
+                }
+            }
+            sorted.isEmpty() -> "Sin resultados para \"$query\"."
+            else -> null
+        }
+
+        return PlaceSearchOutcome(
+            places = sorted,
+            statusMessage = statusMessage,
+            isError = bothRemoteFailed || sorted.isEmpty()
+        )
     }
 
+    private fun approxDistKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val dLat = (lat2 - lat1) * 111.0
+        val dLon = (lon2 - lon1) * 111.0 * cos(Math.toRadians((lat1 + lat2) / 2.0))
+        return sqrt(dLat * dLat + dLon * dLon)
+    }
+
+    fun searchTowns(query: String, context: Context? = null): List<String> {
+        val outcome = runBlocking { searchPlacesAsync(query, context) }
+        return outcome.places.map { place ->
+            if (place.locality.isNotBlank() && place.locality != "Diccionario local") {
+                "${place.displayName}, ${place.locality}"
+            } else {
+                place.displayName
+            }
+        }
+    }
+
+    /**
+     * Sustituye las coincidencias parciales ambiguas por coincidencia exacta o confirmada en caché/Geocoder.
+     */
     fun findCoordinates(name: String, context: Context? = null): Pair<Double, Double>? {
         val clean = normalizeSearchText(name)
         if (clean.isBlank()) return null
         if (COORDINATES.containsKey(clean)) return COORDINATES[clean]
         for ((k, v) in COORDINATES) {
             val kNorm = normalizeSearchText(k)
-            if (clean == kNorm || clean.contains(kNorm) || kNorm.contains(clean)) return v
+            if (clean == kNorm) return v
         }
         if (geocodedCache.containsKey(clean)) return geocodedCache[clean]
         if (geocodedCache.containsKey(name.trim().lowercase())) return geocodedCache[name.trim().lowercase()]
