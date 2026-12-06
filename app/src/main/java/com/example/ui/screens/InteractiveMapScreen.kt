@@ -408,25 +408,37 @@ fun InteractiveMapScreen(
 
     fun fitOsmPoints(map: MapView?, pts: List<LatLng>, animate: Boolean = true) {
         if (map == null || pts.isEmpty()) return
-        val geoPoints = pts.map { GeoPoint(it.latitude, it.longitude) }
+        val geoPoints = pts.map {
+            GeoPoint(
+                it.latitude.coerceIn(-85.0, 85.0),
+                it.longitude.coerceIn(-180.0, 180.0)
+            )
+        }
         val action = Runnable {
-            if (geoPoints.size == 1) {
-                if (animate) map.controller.animateTo(geoPoints.first(), 13.0, 450L)
-                else {
-                    map.controller.setZoom(13.0)
-                    map.controller.setCenter(geoPoints.first())
-                }
-            } else {
-                val box = BoundingBox.fromGeoPoints(geoPoints)
-                if (box.latNorth - box.latSouth < 0.0005 && box.lonEast - box.lonWest < 0.0005) {
-                    if (animate) map.controller.animateTo(geoPoints.first(), 13.0, 450L)
+            try {
+                if (geoPoints.size == 1 || map.width <= 240 || map.height <= 240) {
+                    if (animate) map.controller.animateTo(geoPoints.first(), 12.0, 450L)
                     else {
-                        map.controller.setZoom(13.0)
+                        map.controller.setZoom(12.0)
                         map.controller.setCenter(geoPoints.first())
                     }
                 } else {
-                    map.zoomToBoundingBox(box, animate, 110)
+                    val box = BoundingBox.fromGeoPoints(geoPoints)
+                    if (box.latNorth - box.latSouth < 0.0005 && box.lonEast - box.lonWest < 0.0005) {
+                        if (animate) map.controller.animateTo(geoPoints.first(), 13.0, 450L)
+                        else {
+                            map.controller.setZoom(13.0)
+                            map.controller.setCenter(geoPoints.first())
+                        }
+                    } else {
+                        map.zoomToBoundingBox(box, animate, 90)
+                    }
                 }
+            } catch (_: Exception) {
+                try {
+                    map.controller.setZoom(10.0)
+                    map.controller.setCenter(geoPoints.first())
+                } catch (_: Exception) {}
             }
         }
         if (map.width > 0 && map.height > 0) action.run() else map.post(action)
@@ -579,6 +591,17 @@ fun InteractiveMapScreen(
         "${mapScopeMode.name}:" + stageItems.joinToString(",") { "${it.stage.id}:${it.points.size}" }
     }
 
+    LaunchedEffect(osmMapViewRef, stageSignature) {
+        val map = osmMapViewRef ?: return@LaunchedEffect
+        if (lastFittedSignature != stageSignature) {
+            lastFittedSignature = stageSignature
+            val allPts = stageItems.flatMap { it.points }
+            if (allPts.isNotEmpty()) {
+                fitOsmPoints(map, allPts, animate = false)
+            }
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxSize()
     ) {
@@ -589,16 +612,15 @@ fun InteractiveMapScreen(
             } else {
                 val observer = LifecycleEventObserver { _, event ->
                     when (event) {
-                        Lifecycle.Event.ON_RESUME -> mv.onResume()
-                        Lifecycle.Event.ON_PAUSE -> mv.onPause()
+                        Lifecycle.Event.ON_RESUME -> try { mv.onResume() } catch (_: Exception) {}
+                        Lifecycle.Event.ON_PAUSE -> try { mv.onPause() } catch (_: Exception) {}
                         else -> {}
                     }
                 }
                 lifecycleOwner.lifecycle.addObserver(observer)
                 onDispose {
                     lifecycleOwner.lifecycle.removeObserver(observer)
-                    mv.onPause()
-                    mv.onDetach()
+                    try { mv.onPause() } catch (_: Exception) {}
                 }
             }
         }
@@ -609,25 +631,37 @@ fun InteractiveMapScreen(
                 .fillMaxSize()
                 .testTag("osmdroid_map_view"),
             factory = { ctx ->
-                val prefs = ctx.getSharedPreferences("osmdroid_prefs", Context.MODE_PRIVATE)
-                Configuration.getInstance().load(ctx.applicationContext, prefs)
-                Configuration.getInstance().userAgentValue =
-                    "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 UltreiaApp/1.0"
-                Configuration.getInstance().tileFileSystemCacheMaxBytes = 80L * 1024L * 1024L
-                Configuration.getInstance().tileFileSystemCacheTrimBytes = 70L * 1024L * 1024L
+                try {
+                    val appCtx = ctx.applicationContext
+                    val osmDir = java.io.File(appCtx.filesDir, "osmdroid").apply { mkdirs() }
+                    val tilesDir = java.io.File(osmDir, "tiles").apply { mkdirs() }
+                    val cfg = Configuration.getInstance()
+                    cfg.osmdroidBasePath = osmDir
+                    cfg.osmdroidTileCache = tilesDir
+                    val prefs = appCtx.getSharedPreferences("osmdroid_prefs", Context.MODE_PRIVATE)
+                    cfg.load(appCtx, prefs)
+                    cfg.userAgentValue =
+                        "Mozilla/5.0 (Linux; Android 14; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36 UltreiaApp/1.0"
+                    cfg.tileFileSystemCacheMaxBytes = 80L * 1024L * 1024L
+                    cfg.tileFileSystemCacheTrimBytes = 70L * 1024L * 1024L
+                } catch (_: Exception) {}
 
                 MapView(ctx).apply {
                     setTileSource(activeTileSource)
                     setMultiTouchControls(true)
                     isTilesScaledToDpi = true
-                    zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                    try {
+                        zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+                    } catch (_: Exception) {}
                     controller.setZoom(7.0)
                     controller.setCenter(GeoPoint(42.88, -7.50))
                     osmMapViewRef = this
                 }
             },
             update = { map ->
-                osmMapViewRef = map
+                if (osmMapViewRef !== map) {
+                    osmMapViewRef = map
+                }
                 if (map.tileProvider.tileSource?.name() != activeTileSource.name()) {
                     map.setTileSource(activeTileSource)
                 }
@@ -720,14 +754,6 @@ fun InteractiveMapScreen(
                 myLocationOverlayRef?.let { locOverlay ->
                     if (!map.overlays.contains(locOverlay)) {
                         map.overlays.add(locOverlay)
-                    }
-                }
-
-                if (lastFittedSignature != stageSignature) {
-                    lastFittedSignature = stageSignature
-                    val allPts = stageItems.flatMap { it.points }
-                    if (allPts.isNotEmpty()) {
-                        fitOsmPoints(map, allPts, animate = false)
                     }
                 }
                 map.invalidate()
