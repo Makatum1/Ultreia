@@ -201,4 +201,20 @@ class UltreiaRecentChangesTest {
         composeRule.onNodeWithText("Origen").performTextInput("Las Médulas")
         assertEquals("Las Médulas", currentText)
     }
+
+    @Test
+    fun townCoordinates_searchPlacesAsync_matchesAccentsAndSwappedWordOrder() = kotlinx.coroutines.runBlocking {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        val swapped = TownCoordinates.searchPlacesAsync("medulas las", ctx)
+        assertTrue(
+            "Debe encontrar Las Médulas aunque cambien las tildes o el orden",
+            swapped.places.any { it.displayName.contains("Médulas", ignoreCase = true) || it.displayName.contains("Medulas", ignoreCase = true) }
+        )
+
+        val noAccent = TownCoordinates.searchPlacesAsync("roncesvalles", ctx)
+        assertTrue(
+            "Debe encontrar Roncesvalles sin necesidad de coma",
+            noAccent.places.any { it.displayName.equals("Roncesvalles", ignoreCase = true) }
+        )
+    }
 }
