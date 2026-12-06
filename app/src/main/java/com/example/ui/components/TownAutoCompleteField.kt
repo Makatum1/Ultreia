@@ -34,6 +34,7 @@ fun TownAutoCompleteField(
 ) {
     var expanded by remember { mutableStateOf(false) }
     var dismissedByUser by remember { mutableStateOf(false) }
+    var hasUserEdited by remember { mutableStateOf(false) }
     var suggestions by remember { mutableStateOf<List<PlaceCandidate>>(emptyList()) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isSearching by remember { mutableStateOf(false) }
@@ -41,9 +42,9 @@ fun TownAutoCompleteField(
     val keyboardController = LocalSoftwareKeyboardController.current
 
     // LaunchedEffect cancela automáticamente la petición anterior si el usuario escribe rápido
-    LaunchedEffect(value) {
+    LaunchedEffect(value, hasUserEdited) {
         val trimmed = value.trim()
-        if (trimmed.length >= 2 && !dismissedByUser) {
+        if (hasUserEdited && trimmed.length >= 2 && !dismissedByUser) {
             delay(280)
             isSearching = true
             val outcome = TownCoordinates.searchPlacesAsync(
@@ -54,8 +55,7 @@ fun TownAutoCompleteField(
             suggestions = outcome.places
             statusMessage = outcome.statusMessage
             if (!dismissedByUser) {
-                expanded = outcome.places.isNotEmpty() &&
-                    !outcome.places.any { it.displayName.equals(trimmed, ignoreCase = true) }
+                expanded = outcome.places.isNotEmpty()
             }
         } else {
             isSearching = false
@@ -73,6 +73,7 @@ fun TownAutoCompleteField(
             OutlinedTextField(
                 value = value,
                 onValueChange = {
+                    hasUserEdited = true
                     dismissedByUser = false
                     onValueChange(it)
                 },
@@ -152,7 +153,7 @@ fun TownAutoCompleteField(
                                 dismissedByUser = true
                                 TownCoordinates.rememberPlaceCoordinates(selectedText, place.lat, place.lon, context)
                                 TownCoordinates.rememberPlaceCoordinates(place.displayName, place.lat, place.lon, context)
-                                onValueChange(selectedText)
+                                onValueChange(place.displayName)
                                 expanded = false
                                 keyboardController?.hide()
                             },
