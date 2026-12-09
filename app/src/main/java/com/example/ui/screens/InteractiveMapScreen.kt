@@ -723,6 +723,34 @@ fun InteractiveMapScreen(
                 }
 
                 stageItems.forEach { item ->
+                    val first = item.points.firstOrNull() ?: return@forEach
+                    val marker = Marker(map).apply {
+                        position = GeoPoint(first.latitude, first.longitude)
+                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                        icon = createStageMarkerDrawable(context, item.stage.dayNumber, item.colorHex)
+                        if (showLabels) {
+                            title = if (item.stage.title.isNotBlank()) {
+                                "${item.stage.dayNumber}. ${item.stage.title}"
+                            } else {
+                                "Etapa ${item.stage.dayNumber}"
+                            }
+                        } else {
+                            infoWindow = null
+                        }
+                        setOnMarkerClickListener { _, _ ->
+                            selectedDetailStage = item.stage
+                            true
+                        }
+                    }
+                    map.overlays.add(marker)
+                }
+
+                val finishStageItems = stageItems
+                    .groupBy { it.stage.caminoId }
+                    .values
+                    .mapNotNull { list -> list.maxByOrNull { it.stage.dayNumber } }
+
+                finishStageItems.forEach { item ->
                     if (item.points.size >= 2) {
                         val last = item.points.last()
                         val finishMarker = Marker(map).apply {
@@ -750,29 +778,6 @@ fun InteractiveMapScreen(
                         }
                         map.overlays.add(finishMarker)
                     }
-                }
-
-                stageItems.forEach { item ->
-                    val first = item.points.firstOrNull() ?: return@forEach
-                    val marker = Marker(map).apply {
-                        position = GeoPoint(first.latitude, first.longitude)
-                        setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
-                        icon = createStageMarkerDrawable(context, item.stage.dayNumber, item.colorHex)
-                        if (showLabels) {
-                            title = if (item.stage.title.isNotBlank()) {
-                                "${item.stage.dayNumber}. ${item.stage.title}"
-                            } else {
-                                "Etapa ${item.stage.dayNumber}"
-                            }
-                        } else {
-                            infoWindow = null
-                        }
-                        setOnMarkerClickListener { _, _ ->
-                            selectedDetailStage = item.stage
-                            true
-                        }
-                    }
-                    map.overlays.add(marker)
                 }
 
                 myLocationOverlayRef?.let { locOverlay ->
