@@ -182,7 +182,7 @@ fun createStageMarkerDrawable(
     isDestination: Boolean = false
 ): Drawable {
     val density = context.resources.displayMetrics.density
-    val sizeDp = if (isDestination) 22 else 30
+    val sizeDp = if (isDestination) 24 else 30
     val sizePx = (sizeDp * density).toInt().coerceAtLeast(1)
     val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bitmap)
@@ -196,18 +196,45 @@ fun createStageMarkerDrawable(
     val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
     if (isDestination) {
-        // Marcador de destino: Anillo exterior con punto interior
+        // Marcador de meta: cuadrícula ajedrezada de llegada con borde blanco y aro del color de la etapa
+        val center = sizePx / 2f
+        val outerRadius = sizePx / 2f
+        val ringStroke = 2.5f * density
+        val innerRadius = (outerRadius - ringStroke - (1.2f * density)).coerceAtLeast(1f)
+
         paint.color = android.graphics.Color.WHITE
         paint.style = Paint.Style.FILL
-        canvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 2f, paint)
+        canvas.drawCircle(center, center, outerRadius, paint)
+
+        val clipPath = android.graphics.Path().apply {
+            addCircle(center, center, innerRadius, android.graphics.Path.Direction.CW)
+        }
+        canvas.save()
+        canvas.clipPath(clipPath)
+
+        val gridCount = 4
+        val gridLeft = center - innerRadius
+        val gridTop = center - innerRadius
+        val cellSize = (innerRadius * 2f) / gridCount
+        paint.style = Paint.Style.FILL
+        for (row in 0 until gridCount) {
+            for (col in 0 until gridCount) {
+                paint.color = if ((row + col) % 2 == 0) {
+                    android.graphics.Color.BLACK
+                } else {
+                    android.graphics.Color.WHITE
+                }
+                val left = gridLeft + col * cellSize
+                val top = gridTop + row * cellSize
+                canvas.drawRect(left, top, left + cellSize + 0.5f, top + cellSize + 0.5f, paint)
+            }
+        }
+        canvas.restore()
 
         paint.color = colorInt
         paint.style = Paint.Style.STROKE
-        paint.strokeWidth = 3f * density
-        canvas.drawCircle(sizePx / 2f, sizePx / 2f, (sizePx / 2f) - (1.5f * density), paint)
-
-        paint.style = Paint.Style.FILL
-        canvas.drawCircle(sizePx / 2f, sizePx / 2f, sizePx / 4.5f, paint)
+        paint.strokeWidth = ringStroke
+        canvas.drawCircle(center, center, outerRadius - (ringStroke / 2f), paint)
     } else {
         // Marcador de salida: Círculo con borde blanco y número de etapa centrado
         paint.color = colorInt
@@ -324,15 +351,15 @@ fun InteractiveMapScreen(
             TileSourceFactory.MAPNIK
         } else {
             object : OnlineTileSourceBase(
-                "GeoapifyBright",
-                0, 20, 256, ".png",
+                "GeoapifyBright2x",
+                0, 20, 256, "@2x.png",
                 arrayOf("https://maps.geoapify.com/v1/tile/osm-bright/")
             ) {
                 override fun getTileURLString(pMapTileIndex: Long): String {
                     val zoom = MapTileIndex.getZoom(pMapTileIndex)
                     val x = MapTileIndex.getX(pMapTileIndex)
                     val y = MapTileIndex.getY(pMapTileIndex)
-                    return "${baseUrl}$zoom/$x/$y.png?apiKey=$geoapifyKey"
+                    return "${baseUrl}$zoom/$x/$y@2x.png?apiKey=$geoapifyKey"
                 }
             }
         }
@@ -692,6 +719,36 @@ fun InteractiveMapScreen(
                             }
                             map.overlays.add(routeLine)
                         }
+                    }
+                }
+
+                stageItems.forEach { item ->
+                    if (item.points.size >= 2) {
+                        val last = item.points.last()
+                        val finishMarker = Marker(map).apply {
+                            position = GeoPoint(last.latitude, last.longitude)
+                            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+                            icon = createStageMarkerDrawable(
+                                context = context,
+                                number = item.stage.dayNumber,
+                                colorHex = item.colorHex,
+                                isDestination = true
+                            )
+                            if (showLabels) {
+                                title = if (item.stage.title.isNotBlank()) {
+                                    "${item.stage.dayNumber}. ${item.stage.title}"
+                                } else {
+                                    "Etapa ${item.stage.dayNumber}"
+                                }
+                            } else {
+                                infoWindow = null
+                            }
+                            setOnMarkerClickListener { _, _ ->
+                                selectedDetailStage = item.stage
+                                true
+                            }
+                        }
+                        map.overlays.add(finishMarker)
                     }
                 }
 
