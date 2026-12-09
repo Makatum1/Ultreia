@@ -675,7 +675,8 @@ fun InteractiveMapScreen(
                 })
                 map.overlays.add(tapOverlay)
 
-                val strokePx = if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) 7.5f else 6.0f
+                val density = context.resources.displayMetrics.density
+                val strokePx = (if (mapScopeMode == MapScopeMode.CURRENT_CAMINO) 5.0f else 4.0f) * density
                 if (showTrails) {
                     stageItems.forEach { item ->
                         if (item.points.size >= 2) {
@@ -684,7 +685,7 @@ fun InteractiveMapScreen(
                                 setPoints(geoPts)
                                 outlinePaint.apply {
                                     color = android.graphics.Color.WHITE
-                                    strokeWidth = strokePx + 5f
+                                    strokeWidth = strokePx + (3f * density)
                                     style = Paint.Style.STROKE
                                     strokeCap = Paint.Cap.ROUND
                                     strokeJoin = Paint.Join.ROUND
