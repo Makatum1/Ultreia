@@ -1,7 +1,9 @@
 // import com.google.gms.googleservices.GoogleServicesPlugin.MissingGoogleServicesStrategy
 import java.io.File
 import java.security.SecureRandom
+import java.time.LocalDate
 import java.util.Base64
+import java.util.Locale
 import java.util.Properties
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
@@ -28,8 +30,12 @@ android {
     applicationId = "com.aistudio.caminosantiago.hikrgp"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    val today = LocalDate.now()
+    val yy = today.year % 100
+    val mm = today.monthValue
+    val dd = today.dayOfMonth
+    versionCode = yy * 10000 + mm * 100 + dd
+    versionName = String.format(Locale.US, "%02d.%02d.%02d", yy, mm, dd)
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
